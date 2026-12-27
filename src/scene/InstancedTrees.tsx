@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { buildResortClearancePredicate } from '../sim/grading';
 import {
   TERRAIN_HALF,
   TREELINE_Y,
@@ -485,13 +486,18 @@ function generateTreePlacements(seed: number, targetCount: number): TreePlacemen
 export function useTreeClearancePredicate(
   externalPredicate?: ClearancePredicate,
 ): { predicate: ClearancePredicate; version: number } {
+  const pistes = useUiStore((s) => s.snapshot.pistes);
+  const lifts = useUiStore((s) => s.snapshot.lifts);
+  const buildings = useUiStore((s) => s.snapshot.buildings);
   const clearanceZones = useUiStore((s) => s.clearanceZones);
   const clearanceVersion = useUiStore((s) => s.clearanceVersion);
 
   const predicate = useMemo<ClearancePredicate>(() => {
+    const resortPredicate = buildResortClearancePredicate(pistes, lifts, buildings);
     const hasZones = clearanceZones.length > 0;
     return (x: number, z: number): boolean => {
       if (externalPredicate && externalPredicate(x, z)) return true;
+      if (resortPredicate(x, z)) return true;
       if (hasZones) {
         for (let i = 0; i < clearanceZones.length; i++) {
           const zObj = clearanceZones[i];
@@ -504,7 +510,7 @@ export function useTreeClearancePredicate(
       }
       return false;
     };
-  }, [externalPredicate, clearanceZones]);
+  }, [externalPredicate, pistes, lifts, buildings, clearanceZones]);
 
   return { predicate, version: clearanceVersion };
 }

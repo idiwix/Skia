@@ -501,3 +501,197 @@ export function createSnowWearTexture(): THREE.CanvasTexture {
   tex.needsUpdate = true;
   return tex;
 }
+
+let cachedCorduroyTex: THREE.CanvasTexture | null = null;
+
+/**
+ * Procedural groomed corduroy snow texture for piste ribbons.
+ * Cross-section U ∈ [0, 1] feathers smoothly to alpha=0 along both edges;
+ * longitudinal V tiles seamlessly along the run length.
+ */
+export function createCorduroyTexture(): THREE.CanvasTexture {
+  if (cachedCorduroyTex) return cachedCorduroyTex;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / (size - 1);
+      // Soft feathered edges on both left and right sides of the groomed corridor.
+      const edgeDist = Math.min(u, 1 - u);
+      const alpha = smoothstep(0.0, 0.14, edgeDist);
+
+      // Subtle groomed parallel snowcat ridges + light diagonal cross-grain.
+      const grooves = Math.sin(u * Math.PI * 52) * 0.5 + 0.5;
+      const micro = tileNoise(u * 12, v * 12, 12, 1301);
+      const laneShade = Math.sin(u * Math.PI * 6) * 0.025;
+      const brightness = 0.9 + grooves * 0.065 + (micro - 0.5) * 0.03 + laneShade;
+
+      // Subtle berm darkening right inside the feathered edges so piste reads cleanly.
+      const berm = smoothstep(0.04, 0.18, edgeDist) * (1 - smoothstep(0.18, 0.28, edgeDist)) * 0.04;
+      const finalB = brightness - berm;
+
+      const idx = (y * size + x) * 4;
+      d[idx] = clamp(Math.round(234 * finalB), 185, 255);
+      d[idx + 1] = clamp(Math.round(244 * finalB), 198, 255);
+      d[idx + 2] = clamp(Math.round(255 * Math.min(1.03, finalB + 0.02)), 214, 255);
+      d[idx + 3] = clamp(Math.round(alpha * 228), 0, 255);
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedCorduroyTex = tex;
+  return tex;
+}
+
+export interface ChaletTextureSet {
+  timberMap: THREE.CanvasTexture;
+  slateMap: THREE.CanvasTexture;
+  stoneMap: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+let cachedChaletTextures: ChaletTextureSet | null = null;
+
+/** Procedural Savoyard timber, slate roof, and stone foundation textures. */
+export function createChaletTextureSet(): ChaletTextureSet {
+  if (cachedChaletTextures) return cachedChaletTextures;
+
+  const size = 256;
+
+  // 1. Warm Alpine larch timber planks
+  const timberCanvas = document.createElement('canvas');
+  timberCanvas.width = size;
+  timberCanvas.height = size;
+  const tCtx = timberCanvas.getContext('2d')!;
+  const tImg = tCtx.createImageData(size, size);
+  const td = tImg.data;
+  const plankCount = 8;
+  const plankH = size / plankCount;
+  for (let y = 0; y < size; y++) {
+    const plankIdx = Math.floor(y / plankH);
+    const py = (y % plankH) / plankH;
+    const seam = py < 0.07 || py > 0.94 ? 0.58 : 1.0;
+    const plankTone = 0.88 + hash2D(plankIdx, 7, 401) * 0.2;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const grain = tileFbm(u * 3, v * 18, 6, 3, 419 + plankIdx * 13);
+      const shade = seam * plankTone * (0.85 + grain * 0.26);
+      const idx = (y * size + x) * 4;
+      td[idx] = clamp(Math.round(138 * shade), 35, 210);
+      td[idx + 1] = clamp(Math.round(92 * shade), 24, 160);
+      td[idx + 2] = clamp(Math.round(56 * shade), 16, 115);
+      td[idx + 3] = 255;
+    }
+  }
+  tCtx.putImageData(tImg, 0, 0);
+  const timberMap = new THREE.CanvasTexture(timberCanvas);
+  timberMap.colorSpace = THREE.SRGBColorSpace;
+  timberMap.wrapS = THREE.RepeatWrapping;
+  timberMap.wrapT = THREE.RepeatWrapping;
+  timberMap.anisotropy = 4;
+
+  // 2. Dark Alpine slate roof shingles
+  const slateCanvas = document.createElement('canvas');
+  slateCanvas.width = size;
+  slateCanvas.height = size;
+  const sCtx = slateCanvas.getContext('2d')!;
+  const sImg = sCtx.createImageData(size, size);
+  const sd = sImg.data;
+  const rows = 10;
+  const cols = 8;
+  for (let y = 0; y < size; y++) {
+    const r = Math.floor((y / size) * rows);
+    const ry = ((y / size) * rows) % 1;
+    const rowOffset = (r % 2) * 0.5;
+    for (let x = 0; x < size; x++) {
+      const cxRaw = (x / size) * cols + rowOffset;
+      const c = Math.floor(cxRaw) % cols;
+      const rx = cxRaw % 1;
+      const gap = ry < 0.08 || rx < 0.05 ? 0.62 : 1.0;
+      const tileTone = 0.8 + hash2D(c, r, 709) * 0.34;
+      const fine = tileNoise((x / size) * 24, (y / size) * 24, 24, 733);
+      const shade = gap * tileTone * (0.9 + fine * 0.18);
+      const idx = (y * size + x) * 4;
+      sd[idx] = clamp(Math.round(54 * shade), 20, 112);
+      sd[idx + 1] = clamp(Math.round(62 * shade), 24, 124);
+      sd[idx + 2] = clamp(Math.round(74 * shade), 30, 142);
+      sd[idx + 3] = 255;
+    }
+  }
+  sCtx.putImageData(sImg, 0, 0);
+  const slateMap = new THREE.CanvasTexture(slateCanvas);
+  slateMap.colorSpace = THREE.SRGBColorSpace;
+  slateMap.wrapS = THREE.RepeatWrapping;
+  slateMap.wrapT = THREE.RepeatWrapping;
+  slateMap.anisotropy = 4;
+
+  // 3. Stacked Alpine granite foundation masonry
+  const stoneCanvas = document.createElement('canvas');
+  stoneCanvas.width = size;
+  stoneCanvas.height = size;
+  const mCtx = stoneCanvas.getContext('2d')!;
+  const mImg = mCtx.createImageData(size, size);
+  const md = mImg.data;
+  const sRows = 7;
+  const sCols = 5;
+  for (let y = 0; y < size; y++) {
+    const r = Math.floor((y / size) * sRows);
+    const ry = ((y / size) * sRows) % 1;
+    const offset = (r % 2) * 0.45 + hash2D(r, 11, 881) * 0.15;
+    for (let x = 0; x < size; x++) {
+      const cxRaw = (x / size) * sCols + offset;
+      const c = Math.floor(cxRaw) % sCols;
+      const rx = cxRaw % 1;
+      const mortar = ry < 0.09 || rx < 0.06;
+      const speck = tileNoise((x / size) * 28, (y / size) * 28, 28, 919);
+      const blockTone = 0.78 + hash2D(c, r, 947) * 0.34;
+      const idx = (y * size + x) * 4;
+      if (mortar) {
+        md[idx] = 74;
+        md[idx + 1] = 78;
+        md[idx + 2] = 84;
+      } else {
+        const shade = blockTone * (0.86 + speck * 0.25);
+        md[idx] = clamp(Math.round(126 * shade), 58, 178);
+        md[idx + 1] = clamp(Math.round(129 * shade), 62, 180);
+        md[idx + 2] = clamp(Math.round(134 * shade), 66, 186);
+      }
+      md[idx + 3] = 255;
+    }
+  }
+  mCtx.putImageData(mImg, 0, 0);
+  const stoneMap = new THREE.CanvasTexture(stoneCanvas);
+  stoneMap.colorSpace = THREE.SRGBColorSpace;
+  stoneMap.wrapS = THREE.RepeatWrapping;
+  stoneMap.wrapT = THREE.RepeatWrapping;
+  stoneMap.anisotropy = 4;
+
+  const set: ChaletTextureSet = {
+    timberMap,
+    slateMap,
+    stoneMap,
+    dispose: () => {
+      timberMap.dispose();
+      slateMap.dispose();
+      stoneMap.dispose();
+      cachedChaletTextures = null;
+    },
+  };
+  cachedChaletTextures = set;
+  return set;
+}

@@ -24,14 +24,20 @@ export interface Piste {
   maxSlopePct: number;
   lengthM: number;
   verticalDropM: number;
+  isOpen: boolean;
   status: PisteStatus;
+  buildCost: number;
   avalancheRisk: number;
   avgSnowQuality: number;
   connectedLiftIds: string[];
   createdDay: number;
 }
 
-export type LiftType = 'chairlift' | 'express_chairlift' | 'gondola';
+export type LiftType =
+  | 'chair_fixed'
+  | 'gondola'
+  | 'chair_detach'
+  | 'gondola_express';
 
 export interface LiftPylon {
   x: number;
@@ -65,7 +71,8 @@ export type BuildingType =
   | 'rental'
   | 'lodging'
   | 'esf_school'
-  | 'patrol_garage';
+  | 'depot'
+  | 'patrol_hut';
 
 export interface Building {
   id: string;
@@ -122,13 +129,56 @@ export interface PerkDef {
   modifiers: Partial<Record<ModifierKey, number>>;
 }
 
-export type ToolMode =
-  | 'select'
-  | 'piste'
-  | 'chairlift'
-  | 'gondola'
-  | 'village'
-  | 'erase';
+export type ToolMode = 'select' | 'piste' | 'lift' | 'village' | 'erase';
+
+export type EntityKind = 'piste' | 'lift' | 'building';
+
+export interface SelectedEntity {
+  kind: EntityKind;
+  id: string;
+}
+
+export type BuildPreview =
+  | {
+      mode: 'piste';
+      grade: PisteGrade;
+      lengthM: number;
+      verticalDropM: number;
+      avgSlopePct: number;
+      maxSlopePct: number;
+      cost: number;
+      valid: boolean;
+      reason?: string;
+      autoFlipped: boolean;
+    }
+  | {
+      mode: 'lift';
+      liftType: LiftType;
+      carrierLabel: string;
+      lengthM: number;
+      verticalGainM: number;
+      pylonCount: number;
+      capacityPerHour: number;
+      cost: number;
+      valid: boolean;
+      reason?: string;
+      awaitingSecondPoint?: boolean;
+    }
+  | {
+      mode: 'village';
+      buildingType: BuildingType;
+      label: string;
+      cost: number;
+      slopePct: number;
+      valid: boolean;
+      reason?: string;
+    }
+  | {
+      mode: 'erase';
+      entityKind: EntityKind;
+      name: string;
+      refund: number;
+    };
 
 export type CameraPreset = 'village' | 'mid_station' | 'summit' | 'overview';
 

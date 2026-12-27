@@ -13,6 +13,8 @@ import {
 import { useUiStore } from '../store/uiStore';
 import { BuildController } from './BuildController';
 import { InstancedTrees } from './InstancedTrees';
+import { PistesAndLifts } from './PistesAndLifts';
+import { VillageBuildings } from './VillageBuildings';
 import { scenePerf } from './perf';
 import {
   buildTerrainTextures,
@@ -477,6 +479,8 @@ export function MountainScene() {
 
       <TerrainWorld />
       <InstancedTrees />
+      <PistesAndLifts />
+      <VillageBuildings />
       <BuildController />
       <PerfMonitor />
     </Canvas>
