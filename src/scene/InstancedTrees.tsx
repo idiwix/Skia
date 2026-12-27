@@ -24,17 +24,17 @@ interface TreePlacement {
   x: number;
   y: number;
   z: number;
-  scale: number;
+  widthScale: number;
   heightScale: number;
   rotY: number;
   tiltX: number;
   tiltZ: number;
   shade: number;
-  snowMix: number;
+  hueShift: number;
 }
 
-const MAX_TREES = 3150;
-const MIN_SPACING = 4.6;
+const MAX_TREES = 5200;
+const MIN_SPACING = 6.2;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -51,18 +51,22 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
 }
 
-/** Fast deterministic grove clustering function (pure math, no allocations). */
+/** Multi-scale organic grove density tuned for the 1.8 km Alpine massif. */
 function groveDensity(x: number, z: number, seedOffset: number): number {
-  const s = seedOffset * 0.0013;
-  const a = Math.sin(x * 0.021 + s) * Math.cos(z * 0.019 - s * 0.7);
-  const b = Math.sin((x * 0.014 - z * 0.017) + s * 1.4);
-  const c = Math.cos((x * 0.043 + z * 0.039) - s * 0.5);
-  return clamp(0.5 + a * 0.25 + b * 0.2 + c * 0.12, 0, 1);
+  const s = seedOffset * 0.0011;
+  const macro = Math.sin(x * 0.0085 + s) * Math.cos(z * 0.0078 - s * 0.65);
+  const mid = Math.sin(x * 0.017 - z * 0.014 + s * 1.4);
+  const fine = Math.cos(x * 0.036 + z * 0.031 - s * 0.5);
+  return clamp(0.52 + macro * 0.28 + mid * 0.2 + fine * 0.12, 0, 1);
 }
 
 function isNearVillagePlaza(x: number, z: number, margin: number): boolean {
@@ -74,51 +78,298 @@ function isNearVillagePlaza(x: number, z: number, margin: number): boolean {
   return isInVillageZone(x, z);
 }
 
-function buildConeWithSnowGradient(
-  radius: number,
-  height: number,
-  radialSegments: number,
-  baseHex: string,
-  tipHex: string,
-  snowStart: number,
-): THREE.ConeGeometry {
-  const geo = new THREE.ConeGeometry(radius, height, radialSegments, 2);
-  geo.translate(0, height * 0.5, 0);
+/**
+ * Builds ONE merged non-indexed BufferGeometry representing a semi-realistic French Alps épicéa:
+ * - Tapered dark bark trunk
+ * - 6 staggered, scalloped, drooping branch whorls (alternating outward bough tips & notches)
+ * - Sharp snow-tipped Alpine crown spire
+ * - Per-vertex colors blending deep spruce greens (#1c3326–#2f4d3a) with snow caps on upper slopes
+ * Rendered in a single InstancedMesh draw call for crisp tablet FPS even at 5,200+ trees.
+ */
+function buildDetailedEpiceaGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
 
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
-  const norm = geo.getAttribute('normal') as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
+  const barkBottom = new THREE.Color('#3b281d');
+  const barkTop = new THREE.Color('#291b13');
+  const deepGreen = new THREE.Color('#1c3326');
+  const midGreen = new THREE.Color('#254231');
+  const lightGreen = new THREE.Color('#2f4d3a');
+  const snowShade = new THREE.Color('#dceaf6');
+  const snowBright = new THREE.Color('#eff6fc');
 
-  const baseColor = new THREE.Color(baseHex);
-  const midColor = new THREE.Color(baseHex).lerp(new THREE.Color('#2d5a42'), 0.35);
-  const snowColor = new THREE.Color(tipHex);
-  const tmp = new THREE.Color();
+  const tmpA = new THREE.Vector3();
+  const tmpB = new THREE.Vector3();
+  const tmpC = new THREE.Vector3();
+  const edge1 = new THREE.Vector3();
+  const edge2 = new THREE.Vector3();
+  const faceN = new THREE.Vector3();
+  const cA = new THREE.Color();
+  const cB = new THREE.Color();
+  const cC = new THREE.Color();
 
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const ny = norm.getY(i);
-    const hRatio = clamp(y / height, 0, 1);
+  const pushTri = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    colA: THREE.Color,
+    colB: THREE.Color,
+    colC: THREE.Color,
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    colors.push(colA.r, colA.g, colA.b, colB.r, colB.g, colB.b, colC.r, colC.g, colC.b);
+  };
 
-    // Subtle organic branch sag irregularity around the rim.
-    if (hRatio < 0.15) {
-      const jitter = Math.sin(x * 3.1 + z * 2.7) * 0.12;
-      pos.setY(i, y + jitter);
-    }
+  // 1. Tapered 5-sided bark trunk (y = 0..8.4 m)
+  const trunkSides = 5;
+  const trunkH = 8.4;
+  const rBot = 0.34;
+  const rTop = 0.08;
+  for (let i = 0; i < trunkSides; i++) {
+    const a0 = (i / trunkSides) * Math.PI * 2;
+    const a1 = ((i + 1) / trunkSides) * Math.PI * 2;
+    const c0 = Math.cos(a0);
+    const s0 = Math.sin(a0);
+    const c1 = Math.cos(a1);
+    const s1 = Math.sin(a1);
 
-    // Snow accumulates mainly on upper half and upward-facing facets.
-    const snowWeight =
-      smoothstep(snowStart, 0.96, hRatio) *
-      clamp(0.55 + ny * 0.75, 0, 1);
+    const b0x = c0 * rBot;
+    const b0z = s0 * rBot;
+    const b1x = c1 * rBot;
+    const b1z = s1 * rBot;
+    const t0x = c0 * rTop;
+    const t0z = s0 * rTop;
+    const t1x = c1 * rTop;
+    const t1z = s1 * rTop;
 
-    tmp.copy(baseColor).lerp(midColor, hRatio * 0.65).lerp(snowColor, snowWeight * 0.88);
-    colors[i * 3] = tmp.r;
-    colors[i * 3 + 1] = tmp.g;
-    colors[i * 3 + 2] = tmp.b;
+    const shade0 = 0.88 + (i % 2) * 0.14;
+    const shade1 = 0.88 + ((i + 1) % 2) * 0.14;
+    cA.copy(barkBottom).multiplyScalar(shade0);
+    cB.copy(barkBottom).multiplyScalar(shade1);
+    cC.copy(barkTop).multiplyScalar(shade0);
+    pushTri(b0x, 0, b0z, b1x, 0, b1z, t0x, trunkH, t0z, cA, cB, cC);
+
+    cA.copy(barkBottom).multiplyScalar(shade1);
+    cB.copy(barkTop).multiplyScalar(shade1);
+    cC.copy(barkTop).multiplyScalar(shade0);
+    pushTri(b1x, 0, b1z, t1x, trunkH, t1z, t0x, trunkH, t0z, cA, cB, cC);
   }
 
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  // Helper to emit a snow-dusted spruce branch triangle using its actual face normal.
+  const pushFoliageTri = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    tA: number,
+    tB: number,
+    tC: number,
+    tierRatio: number,
+    snowBias: number,
+  ) => {
+    tmpA.set(ax, ay, az);
+    tmpB.set(bx, by, bz);
+    tmpC.set(cx, cy, cz);
+    edge1.subVectors(tmpB, tmpA);
+    edge2.subVectors(tmpC, tmpA);
+    faceN.crossVectors(edge1, edge2).normalize();
+
+    const up = clamp(faceN.y, 0, 1);
+    const computeColor = (out: THREE.Color, radialT: number) => {
+      // Dark interior under/near trunk, richer green toward sunlit outer tips.
+      out.copy(deepGreen).lerp(midGreen, clamp(radialT * 0.9, 0, 1));
+      out.lerp(lightGreen, clamp(radialT * tierRatio * 0.72, 0, 0.7));
+
+      // Snow settles organically on upward-facing branch surfaces and stronger higher up.
+      const snowAmount =
+        smoothstep(0.18, 0.78, up) *
+        clamp(snowBias + radialT * 0.42 + tierRatio * 0.28, 0, 1);
+      if (snowAmount > 0.02) {
+        const snowMix = snowAmount * (0.58 + 0.36 * tierRatio);
+        cB.copy(snowShade).lerp(snowBright, tierRatio * 0.75 + radialT * 0.25);
+        out.lerp(cB, clamp(snowMix, 0, 0.92));
+      }
+    };
+
+    const outA = new THREE.Color();
+    const outB = new THREE.Color();
+    const outC = new THREE.Color();
+    computeColor(outA, tA);
+    computeColor(outB, tB);
+    computeColor(outC, tC);
+    pushTri(ax, ay, az, bx, by, bz, cx, cy, cz, outA, outB, outC);
+  };
+
+  // 2. Six layered drooping branch whorls with alternating outward bough tips & scalloped notches.
+  const tiers = [
+    { baseY: 1.65, apexY: 4.35, radius: 2.95, lobes: 5, droop: 0.56, midBand: true, snow: 0.08, twist: 0.0 },
+    { baseY: 3.15, apexY: 5.75, radius: 2.52, lobes: 5, droop: 0.5, midBand: true, snow: 0.16, twist: 1.24 },
+    { baseY: 4.7, apexY: 7.05, radius: 2.08, lobes: 5, droop: 0.43, midBand: false, snow: 0.24, twist: 2.48 },
+    { baseY: 6.15, apexY: 8.25, radius: 1.62, lobes: 4, droop: 0.36, midBand: false, snow: 0.34, twist: 0.65 },
+    { baseY: 7.55, apexY: 9.4, radius: 1.18, lobes: 4, droop: 0.28, midBand: false, snow: 0.46, twist: 1.85 },
+    { baseY: 8.85, apexY: 10.45, radius: 0.76, lobes: 4, droop: 0.2, midBand: false, snow: 0.6, twist: 2.92 },
+  ];
+
+  const geomRng = mulberry32(88317);
+
+  for (let ti = 0; ti < tiers.length; ti++) {
+    const tier = tiers[ti];
+    const tierRatio = ti / (tiers.length - 1);
+    const segs = tier.lobes * 2;
+    const outerX: number[] = [];
+    const outerY: number[] = [];
+    const outerZ: number[] = [];
+    const midX: number[] = [];
+    const midY: number[] = [];
+    const midZ: number[] = [];
+
+    for (let i = 0; i < segs; i++) {
+      const isTip = i % 2 === 0;
+      const angle =
+        tier.twist +
+        (i / segs) * Math.PI * 2 +
+        (geomRng() - 0.5) * 0.14;
+      const rFactor = isTip
+        ? 0.94 + geomRng() * 0.16
+        : 0.56 + geomRng() * 0.12;
+      const r = tier.radius * rFactor;
+      const yDroop = isTip
+        ? -tier.droop * (0.82 + geomRng() * 0.36)
+        : tier.droop * 0.18 + (geomRng() - 0.5) * 0.14;
+
+      outerX.push(Math.cos(angle) * r);
+      outerZ.push(Math.sin(angle) * r);
+      outerY.push(tier.baseY + yDroop);
+
+      if (tier.midBand) {
+        const mr = r * 0.56;
+        const my = lerp(tier.apexY, tier.baseY + yDroop, 0.52) + 0.16;
+        midX.push(Math.cos(angle) * mr);
+        midZ.push(Math.sin(angle) * mr);
+        midY.push(my);
+      }
+    }
+
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      const tOut0 = i % 2 === 0 ? 1.0 : 0.42;
+      const tOut1 = j % 2 === 0 ? 1.0 : 0.42;
+
+      if (tier.midBand) {
+        // Upper shoulder cone (apex → mid bough ring)
+        pushFoliageTri(
+          0,
+          tier.apexY,
+          0,
+          midX[j],
+          midY[j],
+          midZ[j],
+          midX[i],
+          midY[i],
+          midZ[i],
+          0.2,
+          tOut1 * 0.65,
+          tOut0 * 0.65,
+          tierRatio,
+          tier.snow + 0.08,
+        );
+        // Drooping scalloped skirt (mid ring → outer bough tips & notches)
+        pushFoliageTri(
+          midX[i],
+          midY[i],
+          midZ[i],
+          midX[j],
+          midY[j],
+          midZ[j],
+          outerX[i],
+          outerY[i],
+          outerZ[i],
+          tOut0 * 0.65,
+          tOut1 * 0.65,
+          tOut0,
+          tierRatio,
+          tier.snow,
+        );
+        pushFoliageTri(
+          midX[j],
+          midY[j],
+          midZ[j],
+          outerX[j],
+          outerY[j],
+          outerZ[j],
+          outerX[i],
+          outerY[i],
+          outerZ[i],
+          tOut1 * 0.65,
+          tOut1,
+          tOut0,
+          tierRatio,
+          tier.snow,
+        );
+      } else {
+        // Single sculpted scalloped tier for mid/upper whorls (saves triangles, sharp silhouette)
+        pushFoliageTri(
+          0,
+          tier.apexY,
+          0,
+          outerX[j],
+          outerY[j],
+          outerZ[j],
+          outerX[i],
+          outerY[i],
+          outerZ[i],
+          0.25,
+          tOut1,
+          tOut0,
+          tierRatio,
+          tier.snow,
+        );
+      }
+    }
+  }
+
+  // 3. Sharp snow-capped crown leader spire (y = 9.75..11.95 m)
+  const spireSegs = 6;
+  const spireBaseY = 9.75;
+  const spireTipY = 11.95;
+  const spireR = 0.48;
+  for (let i = 0; i < spireSegs; i++) {
+    const a0 = (i / spireSegs) * Math.PI * 2;
+    const a1 = ((i + 1) / spireSegs) * Math.PI * 2;
+    const r0 = spireR * (i % 2 === 0 ? 1.05 : 0.72);
+    const r1 = spireR * ((i + 1) % 2 === 0 ? 1.05 : 0.72);
+    pushFoliageTri(
+      0,
+      spireTipY,
+      0,
+      Math.cos(a1) * r1,
+      spireBaseY,
+      Math.sin(a1) * r1,
+      Math.cos(a0) * r0,
+      spireBaseY,
+      Math.sin(a0) * r0,
+      1.0,
+      0.8,
+      0.8,
+      1.0,
+      0.72,
+    );
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
 }
@@ -129,7 +380,7 @@ function generateTreePlacements(seed: number, targetCount: number): TreePlacemen
   const cellSize = MIN_SPACING;
   const buckets = new Map<number, number[]>();
 
-  const keyFor = (cx: number, cz: number) => (cx + 256) * 512 + (cz + 256);
+  const keyFor = (cx: number, cz: number) => (cx + 512) * 1024 + (cz + 512);
 
   const canPlace = (x: number, z: number, minDistSq: number): boolean => {
     const cx = Math.floor(x / cellSize);
@@ -149,52 +400,68 @@ function generateTreePlacements(seed: number, targetCount: number): TreePlacemen
     return true;
   };
 
-  const margin = 15;
+  const margin = 25;
   const span = (TERRAIN_HALF - margin) * 2;
-  const maxAttempts = targetCount * 11;
+  const maxAttempts = targetCount * 16;
   const minDistSq = MIN_SPACING * MIN_SPACING;
 
   for (let attempt = 0; attempt < maxAttempts && placements.length < targetCount; attempt++) {
     const x = -(TERRAIN_HALF - margin) + rng() * span;
     const z = -(TERRAIN_HALF - margin) + rng() * span;
 
-    // Keep the core front de neige plaza and an 8m apron clear for village buildings.
-    if (isNearVillagePlaza(x, z, 8.5)) continue;
+    // Keep the leveled front de neige plaza and a 14m apron clear for village buildings.
+    if (isNearVillagePlaza(x, z, 14)) continue;
 
     const y = getHeight(x, z);
     if (y >= TREELINE_Y || y < 5) continue;
 
     const slope = getSlopePct(x, z);
-    if (slope >= 40) continue;
+    if (slope >= 42) continue;
 
-    // Feather density naturally near treeline (132..165m) and steeper rocky slopes (28..40%).
-    const treelineProb = 1 - smoothstep(132, TREELINE_Y, y);
-    const slopeProb = 1 - smoothstep(28, 40, slope);
+    // Organic density tapering near treeline (185..230 m) and rocky steep flanks (28..42%).
+    const treelineProb = 1 - smoothstep(185, TREELINE_Y, y);
+    const slopeProb = 1 - smoothstep(28, 42, slope);
     const grove = groveDensity(x, z, seed & 0xffff);
-    const keepProb = treelineProb * slopeProb * (0.28 + grove * 0.72);
+    // Denser lower/mid forests, natural meadow clearings across the sunny west bowl.
+    const westMeadow =
+      x < -160 && x > -560 && z > -140 && z < 340
+        ? 0.62
+        : 1.0;
+    const keepProb = treelineProb * slopeProb * (0.24 + grove * 0.76) * westMeadow;
     if (rng() > keepProb) continue;
 
-    // Slight open sightline corridor right in front of the village for scenic alpine framing.
-    if (z > 130 && z < 268 && Math.abs(x) < 24 && rng() < 0.72) continue;
+    // Scenic open sightline apron right above the front de neige center.
+    if (z > 210 && z < 395 && Math.abs(x) < 42 && rng() < 0.68) continue;
 
     if (!canPlace(x, z, minDistSq)) continue;
 
-    const treelineScale = 0.68 + 0.38 * treelineProb;
-    const scale = (0.76 + rng() * 0.56) * treelineScale;
-    const heightScale = 0.88 + rng() * 0.36;
+    // Non-uniform height/width silhouettes: tall narrow old-growth vs shorter fuller firs.
+    const treelineStunt = 0.64 + 0.42 * treelineProb;
+    const archetype = rng();
+    let widthScale: number;
+    let heightScale: number;
+    if (archetype < 0.38) {
+      // Tall narrow old-growth spruce
+      widthScale = (0.8 + rng() * 0.25) * treelineStunt;
+      heightScale = (1.25 + rng() * 0.6) * treelineStunt;
+    } else {
+      // Shorter fuller Alpine fir
+      widthScale = (0.95 + rng() * 0.4) * treelineStunt;
+      heightScale = (0.82 + rng() * 0.43) * treelineStunt;
+    }
 
     const idx = placements.length;
     placements.push({
       x,
-      y: y - 0.35, // seat trunk firmly into slopes so trees never float
+      y: y - 0.65, // seat trunk firmly into slopes so trees never float
       z,
-      scale,
+      widthScale,
       heightScale,
       rotY: rng() * Math.PI * 2,
-      tiltX: (rng() - 0.5) * 0.055,
-      tiltZ: (rng() - 0.5) * 0.055,
-      shade: 0.84 + rng() * 0.24,
-      snowMix: rng(),
+      tiltX: (rng() - 0.5) * 0.104, // ±3°
+      tiltZ: (rng() - 0.5) * 0.104, // ±3°
+      shade: 0.86 + rng() * 0.22,
+      hueShift: (rng() - 0.5) * 0.06,
     });
 
     const cx = Math.floor(x / cellSize);
@@ -247,109 +514,59 @@ export function InstancedTrees({
   targetCount = MAX_TREES,
 }: InstancedTreesProps) {
   const seed = useUiStore((s) => s.snapshot.seed);
-  const trunkRef = useRef<THREE.InstancedMesh>(null);
-  const tier1Ref = useRef<THREE.InstancedMesh>(null);
-  const tier2Ref = useRef<THREE.InstancedMesh>(null);
-  const tier3Ref = useRef<THREE.InstancedMesh>(null);
+  const meshRef = useRef<THREE.InstancedMesh>(null);
 
   const { predicate, version } = useTreeClearancePredicate(clearancePredicate);
 
-  const geometries = useMemo(() => {
-    const trunk = new THREE.CylinderGeometry(0.18, 0.36, 2.8, 5);
-    trunk.translate(0, 1.4, 0);
+  const geometry = useMemo(() => buildDetailedEpiceaGeometry(), []);
 
-    const tier1 = buildConeWithSnowGradient(2.25, 3.8, 7, '#183324', '#d9e7f4', 0.48);
-    const tier2 = buildConeWithSnowGradient(1.68, 3.4, 7, '#1f3f2d', '#e4eff9', 0.42);
-    const tier3 = buildConeWithSnowGradient(1.08, 3.0, 6, '#264d37', '#f1f7fd', 0.35);
-
-    return { trunk, tier1, tier2, tier3 };
-  }, []);
-
-  const materials = useMemo(() => {
-    const trunk = new THREE.MeshStandardMaterial({
-      color: '#3c2b21',
-      roughness: 0.94,
-      metalness: 0.0,
-    });
-    const foliage = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.86,
-      metalness: 0.0,
-      flatShading: true,
-    });
-    return { trunk, foliage };
-  }, []);
+  const material = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.0,
+        flatShading: true,
+        side: THREE.DoubleSide,
+        shadowSide: THREE.FrontSide,
+      }),
+    [],
+  );
 
   useEffect(() => {
     return () => {
-      geometries.trunk.dispose();
-      geometries.tier1.dispose();
-      geometries.tier2.dispose();
-      geometries.tier3.dispose();
-      materials.trunk.dispose();
-      materials.foliage.dispose();
+      geometry.dispose();
+      material.dispose();
     };
-  }, [geometries, materials]);
+  }, [geometry, material]);
 
   const placements = useMemo(() => {
-    // Keep terrain seed synchronized with snapshot seed without mutating outside render.
     const activeSeed = seed || getTerrainSeed();
     return generateTreePlacements(activeSeed, targetCount);
   }, [seed, targetCount]);
 
-  // Precompute base matrices once per placement list so clearance updates are ultra-fast.
+  // Precompute instance matrices once so clearance updates stay instantaneous.
   const baseMatrices = useMemo(() => {
     const count = placements.length;
-    const trunkMats = new Float32Array(count * 16);
-    const tier1Mats = new Float32Array(count * 16);
-    const tier2Mats = new Float32Array(count * 16);
-    const tier3Mats = new Float32Array(count * 16);
-
+    const mats = new Float32Array(count * 16);
     const dummy = new THREE.Object3D();
-    const pos = new THREE.Vector3();
 
     for (let i = 0; i < count; i++) {
       const p = placements[i];
-      dummy.rotation.set(p.tiltX, p.rotY, p.tiltZ);
-
-      // Trunk
       dummy.position.set(p.x, p.y, p.z);
-      dummy.scale.set(p.scale, p.scale * p.heightScale, p.scale);
+      dummy.rotation.set(p.tiltX, p.rotY, p.tiltZ);
+      dummy.scale.set(p.widthScale, p.heightScale, p.widthScale);
       dummy.updateMatrix();
-      dummy.matrix.toArray(trunkMats, i * 16);
-
-      // Tier 1 (lower skirt)
-      pos.set(0, 1.85 * p.scale * p.heightScale, 0).applyEuler(dummy.rotation);
-      dummy.position.set(p.x + pos.x, p.y + pos.y, p.z + pos.z);
-      dummy.scale.set(p.scale * 1.03, p.scale * p.heightScale, p.scale * 1.03);
-      dummy.updateMatrix();
-      dummy.matrix.toArray(tier1Mats, i * 16);
-
-      // Tier 2 (middle boughs)
-      pos.set(0, 4.1 * p.scale * p.heightScale, 0).applyEuler(dummy.rotation);
-      dummy.position.set(p.x + pos.x, p.y + pos.y, p.z + pos.z);
-      dummy.scale.set(p.scale * 0.98, p.scale * p.heightScale, p.scale * 0.98);
-      dummy.updateMatrix();
-      dummy.matrix.toArray(tier2Mats, i * 16);
-
-      // Tier 3 (upper crown)
-      pos.set(0, 6.25 * p.scale * p.heightScale, 0).applyEuler(dummy.rotation);
-      dummy.position.set(p.x + pos.x, p.y + pos.y, p.z + pos.z);
-      dummy.scale.set(p.scale * 0.94, p.scale * p.heightScale, p.scale * 0.94);
-      dummy.updateMatrix();
-      dummy.matrix.toArray(tier3Mats, i * 16);
+      dummy.matrix.toArray(mats, i * 16);
     }
 
-    return { trunkMats, tier1Mats, tier2Mats, tier3Mats };
+    return mats;
   }, [placements]);
 
-  // Populate initial transforms and subtle per-instance color jitter.
+  // Populate initial transforms and subtle per-instance brightness/hue jitter.
   useEffect(() => {
-    const trunkMesh = trunkRef.current;
-    const t1Mesh = tier1Ref.current;
-    const t2Mesh = tier2Ref.current;
-    const t3Mesh = tier3Ref.current;
-    if (!trunkMesh || !t1Mesh || !t2Mesh || !t3Mesh) return;
+    const mesh = meshRef.current;
+    if (!mesh) return;
 
     const mat = new THREE.Matrix4();
     const color = new THREE.Color();
@@ -357,57 +574,24 @@ export function InstancedTrees({
 
     for (let i = 0; i < count; i++) {
       const p = placements[i];
-
-      mat.fromArray(baseMatrices.trunkMats, i * 16);
-      trunkMesh.setMatrixAt(i, mat);
-      color.setRGB(p.shade, p.shade * 0.96, p.shade * 0.92);
-      trunkMesh.setColorAt(i, color);
-
-      mat.fromArray(baseMatrices.tier1Mats, i * 16);
-      t1Mesh.setMatrixAt(i, mat);
+      mat.fromArray(baseMatrices, i * 16);
+      mesh.setMatrixAt(i, mat);
       color.setRGB(
-        p.shade * (0.94 + p.snowMix * 0.08),
-        p.shade * (0.98 + p.snowMix * 0.06),
-        p.shade * (0.96 + p.snowMix * 0.1),
+        clamp(p.shade - p.hueShift * 0.4, 0.78, 1.12),
+        clamp(p.shade + p.hueShift * 0.5, 0.8, 1.14),
+        clamp(p.shade + p.hueShift * 0.8, 0.8, 1.14),
       );
-      t1Mesh.setColorAt(i, color);
-
-      mat.fromArray(baseMatrices.tier2Mats, i * 16);
-      t2Mesh.setMatrixAt(i, mat);
-      color.setRGB(
-        p.shade * (0.96 + p.snowMix * 0.08),
-        p.shade * (1.0 + p.snowMix * 0.05),
-        p.shade * (0.98 + p.snowMix * 0.1),
-      );
-      t2Mesh.setColorAt(i, color);
-
-      mat.fromArray(baseMatrices.tier3Mats, i * 16);
-      t3Mesh.setMatrixAt(i, mat);
-      color.setRGB(
-        p.shade * (0.98 + p.snowMix * 0.08),
-        p.shade * (1.0 + p.snowMix * 0.06),
-        p.shade * (1.0 + p.snowMix * 0.1),
-      );
-      t3Mesh.setColorAt(i, color);
+      mesh.setColorAt(i, color);
     }
 
-    trunkMesh.instanceMatrix.needsUpdate = true;
-    t1Mesh.instanceMatrix.needsUpdate = true;
-    t2Mesh.instanceMatrix.needsUpdate = true;
-    t3Mesh.instanceMatrix.needsUpdate = true;
-    if (trunkMesh.instanceColor) trunkMesh.instanceColor.needsUpdate = true;
-    if (t1Mesh.instanceColor) t1Mesh.instanceColor.needsUpdate = true;
-    if (t2Mesh.instanceColor) t2Mesh.instanceColor.needsUpdate = true;
-    if (t3Mesh.instanceColor) t3Mesh.instanceColor.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }, [placements, baseMatrices]);
 
   // Apply clearance predicate updates cleanly outside useFrame.
   useEffect(() => {
-    const trunkMesh = trunkRef.current;
-    const t1Mesh = tier1Ref.current;
-    const t2Mesh = tier2Ref.current;
-    const t3Mesh = tier3Ref.current;
-    if (!trunkMesh || !t1Mesh || !t2Mesh || !t3Mesh) return;
+    const mesh = meshRef.current;
+    if (!mesh) return;
 
     const mat = new THREE.Matrix4();
     const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -417,64 +601,28 @@ export function InstancedTrees({
     for (let i = 0; i < count; i++) {
       const p = placements[i];
       if (predicate(p.x, p.z)) {
-        trunkMesh.setMatrixAt(i, zeroMat);
-        t1Mesh.setMatrixAt(i, zeroMat);
-        t2Mesh.setMatrixAt(i, zeroMat);
-        t3Mesh.setMatrixAt(i, zeroMat);
+        mesh.setMatrixAt(i, zeroMat);
         changed = true;
       } else if (version > 0 || clearancePredicate) {
-        mat.fromArray(baseMatrices.trunkMats, i * 16);
-        trunkMesh.setMatrixAt(i, mat);
-        mat.fromArray(baseMatrices.tier1Mats, i * 16);
-        t1Mesh.setMatrixAt(i, mat);
-        mat.fromArray(baseMatrices.tier2Mats, i * 16);
-        t2Mesh.setMatrixAt(i, mat);
-        mat.fromArray(baseMatrices.tier3Mats, i * 16);
-        t3Mesh.setMatrixAt(i, mat);
+        mat.fromArray(baseMatrices, i * 16);
+        mesh.setMatrixAt(i, mat);
         changed = true;
       }
     }
 
     if (changed) {
-      trunkMesh.instanceMatrix.needsUpdate = true;
-      t1Mesh.instanceMatrix.needsUpdate = true;
-      t2Mesh.instanceMatrix.needsUpdate = true;
-      t3Mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }, [placements, baseMatrices, predicate, version, clearancePredicate]);
 
-  const count = placements.length;
-
   return (
-    <group name="instanced-epiceas">
-      <instancedMesh
-        ref={trunkRef}
-        args={[geometries.trunk, materials.trunk, count]}
-        castShadow
-        receiveShadow
-        frustumCulled={false}
-      />
-      <instancedMesh
-        ref={tier1Ref}
-        args={[geometries.tier1, materials.foliage, count]}
-        castShadow
-        receiveShadow
-        frustumCulled={false}
-      />
-      <instancedMesh
-        ref={tier2Ref}
-        args={[geometries.tier2, materials.foliage, count]}
-        castShadow
-        receiveShadow
-        frustumCulled={false}
-      />
-      <instancedMesh
-        ref={tier3Ref}
-        args={[geometries.tier3, materials.foliage, count]}
-        castShadow
-        receiveShadow
-        frustumCulled={false}
-      />
-    </group>
+    <instancedMesh
+      name="instanced-epiceas"
+      ref={meshRef}
+      args={[geometry, material, placements.length]}
+      castShadow
+      receiveShadow
+      frustumCulled={false}
+    />
   );
 }

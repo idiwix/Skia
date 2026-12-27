@@ -2,7 +2,16 @@ import { OrbitControls } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import { type ComponentRef, useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { VILLAGE_CENTER_X, VILLAGE_CENTER_Z, getHeight } from '../sim/terrain';
+import {
+  MID_STATION_X,
+  MID_STATION_Z,
+  SUMMIT_PEAK_X,
+  SUMMIT_PEAK_Z,
+  TERRAIN_HALF,
+  VILLAGE_CENTER_X,
+  VILLAGE_CENTER_Z,
+  getHeight,
+} from '../sim/terrain';
 import { useUiStore } from '../store/uiStore';
 import type { CameraPreset } from '../types';
 
@@ -14,38 +23,37 @@ interface PresetPose {
 function getPresetPose(preset: CameraPreset): PresetPose {
   switch (preset) {
     case 'village': {
-      const ty = getHeight(VILLAGE_CENTER_X, VILLAGE_CENTER_Z) + 4;
+      const ty = getHeight(VILLAGE_CENTER_X, VILLAGE_CENTER_Z) + 6;
       return {
         target: new THREE.Vector3(VILLAGE_CENTER_X, ty, VILLAGE_CENTER_Z),
-        pos: new THREE.Vector3(128, ty + 72, VILLAGE_CENTER_Z + 148),
+        pos: new THREE.Vector3(240, ty + 135, VILLAGE_CENTER_Z + 290),
       };
     }
     case 'mid_station': {
-      const ty = getHeight(0, 6) + 6;
+      const ty = getHeight(MID_STATION_X, MID_STATION_Z) + 10;
       return {
-        target: new THREE.Vector3(0, ty, 6),
-        pos: new THREE.Vector3(178, ty + 112, 198),
+        target: new THREE.Vector3(MID_STATION_X, ty, MID_STATION_Z),
+        pos: new THREE.Vector3(360, ty + 205, MID_STATION_Z + 430),
       };
     }
     case 'summit': {
-      const ty = getHeight(-12, -242);
+      const ty = getHeight(SUMMIT_PEAK_X, SUMMIT_PEAK_Z);
       return {
-        target: new THREE.Vector3(-12, ty - 6, -242),
-        pos: new THREE.Vector3(165, ty + 88, -62),
+        target: new THREE.Vector3(SUMMIT_PEAK_X, ty - 25, SUMMIT_PEAK_Z),
+        pos: new THREE.Vector3(SUMMIT_PEAK_X + 340, ty + 150, SUMMIT_PEAK_Z + 420),
       };
     }
     case 'overview':
     default: {
-      const ty = getHeight(0, 12);
       return {
-        target: new THREE.Vector3(0, ty - 18, 22),
-        pos: new THREE.Vector3(245, 255, 475),
+        target: new THREE.Vector3(0, 145, 40),
+        pos: new THREE.Vector3(560, 560, 1080),
       };
     }
   }
 }
 
-const PAN_BOUNDS = 370;
+const PAN_BOUNDS = TERRAIN_HALF - 70;
 
 /**
  * Phase 1 Camera Rig (BuildController).
@@ -241,11 +249,11 @@ export function BuildController() {
       controls.target.y = minTargetY;
     }
 
-    const cx = THREE.MathUtils.clamp(camera.position.x, -760, 760);
-    const cz = THREE.MathUtils.clamp(camera.position.z, -760, 760);
+    const cx = THREE.MathUtils.clamp(camera.position.x, -1500, 1500);
+    const cz = THREE.MathUtils.clamp(camera.position.z, -1500, 1500);
     const terrainFloor = getHeight(
-      THREE.MathUtils.clamp(cx, -395, 395),
-      THREE.MathUtils.clamp(cz, -395, 395),
+      THREE.MathUtils.clamp(cx, -(TERRAIN_HALF - 10), TERRAIN_HALF - 10),
+      THREE.MathUtils.clamp(cz, -(TERRAIN_HALF - 10), TERRAIN_HALF - 10),
     );
     const minCamY = terrainFloor + 8;
     if (camera.position.y < minCamY) {
@@ -262,8 +270,8 @@ export function BuildController() {
       enableDamping
       dampingFactor={0.08}
       screenSpacePanning={false}
-      minDistance={35}
-      maxDistance={760}
+      minDistance={45}
+      maxDistance={1850}
       minPolarAngle={0.18}
       maxPolarAngle={Math.PI * 0.47}
       mouseButtons={{

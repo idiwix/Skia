@@ -21,9 +21,9 @@ import {
   type TerrainGridData,
 } from './textures';
 
-const TERRAIN_SEGMENTS = 224;
-const WEAR_OVERLAY_SEGMENTS = 160;
-const SUN_POSITION = new THREE.Vector3(260, 320, 210);
+const TERRAIN_SEGMENTS = 256;
+const WEAR_OVERLAY_SEGMENTS = 192;
+const SUN_POSITION = new THREE.Vector3(620, 740, 480);
 const FOG_COLOR = '#cfe3f6';
 
 function buildTerrainGeometry(grid: TerrainGridData): THREE.BufferGeometry {
@@ -104,7 +104,7 @@ function buildWearOverlayGeometry(segments: number): THREE.BufferGeometry {
       const i = iz * side + ix;
 
       positions[i * 3] = x;
-      positions[i * 3 + 1] = getHeight(x, z) + 0.16;
+      positions[i * 3 + 1] = getHeight(x, z) + 0.25;
       positions[i * 3 + 2] = z;
 
       uvs[i * 2] = u;
@@ -139,10 +139,10 @@ function buildWearOverlayGeometry(segments: number): THREE.BufferGeometry {
   return geo;
 }
 
-/** Cosmetic outer mountain backdrop ring so the 800x800m playable massif never floats. */
+/** Cosmetic outer Alpine mountain range ring so the 1.8km massif sits inside a vast valley. */
 function buildHorizonSkirtGeometry(): THREE.BufferGeometry {
-  const segs = 96;
-  const rings = 5;
+  const segs = 112;
+  const rings = 6;
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
@@ -153,44 +153,48 @@ function buildHorizonSkirtGeometry(): THREE.BufferGeometry {
   const valleyCol = new THREE.Color('#c8dcf0');
   const tmp = new THREE.Color();
 
+  const innerHalf = TERRAIN_HALF - 2;
+
   for (let r = 0; r <= rings; r++) {
     const t = r / rings;
-    // Match the 400m square boundary smoothly on ring 0, then expand into a wide circular range.
-    const outerRadius = 400 + t * t * 980;
+    // Match the 900m square boundary smoothly on ring 0, then expand outward to 3400m.
+    const outerRadius = TERRAIN_HALF + t * t * 2500;
     for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2;
       const cosA = Math.cos(a);
       const sinA = Math.sin(a);
       const squareScale = 1 / Math.max(Math.abs(cosA), Math.abs(sinA), 1e-4);
-      const edgeX = cosA * squareScale * 399;
-      const edgeZ = sinA * squareScale * 399;
+      const edgeX = cosA * squareScale * innerHalf;
+      const edgeZ = sinA * squareScale * innerHalf;
 
       const x = THREE.MathUtils.lerp(edgeX, cosA * outerRadius, Math.pow(t, 0.85));
       const z = THREE.MathUtils.lerp(edgeZ, sinA * outerRadius, Math.pow(t, 0.85));
 
       let y: number;
       if (r === 0) {
-        y = getHeight(x, z) - 0.8;
+        y = getHeight(edgeX, edgeZ) - 1.2;
         tmp.copy(innerCol);
       } else {
         const edgeH = getHeight(edgeX, edgeZ);
         const northBias = THREE.MathUtils.clamp((-sinA + 0.35) / 1.35, 0, 1);
         const wave =
-          Math.sin(a * 7 + r * 0.9) * 0.45 +
-          Math.cos(a * 13 - r * 1.4) * 0.3 +
+          Math.sin(a * 7 + r * 0.95) * 0.44 +
+          Math.cos(a * 13 - r * 1.45) * 0.31 +
           Math.sin(a * 21 + 0.6) * 0.25;
-        const distantPeaks = (northBias * 235 + 48) * Math.pow(t, 0.92) + Math.max(0, wave) * 145 * t;
-        y = THREE.MathUtils.lerp(edgeH - 4, 8 + distantPeaks, Math.pow(t, 0.72));
+        const distantPeaks =
+          (northBias * 380 + 95) * Math.pow(t, 0.9) +
+          Math.max(0, wave) * 235 * t;
+        y = THREE.MathUtils.lerp(edgeH - 8, 12 + distantPeaks, Math.pow(t, 0.72));
 
-        // South valley opens softly into hazy haze-blue.
-        if (sinA > 0.35) {
-          const vMask = THREE.MathUtils.smoothstep(sinA, 0.35, 0.92) * t;
-          y = THREE.MathUtils.lerp(y, -4 + wave * 18, vMask * 0.75);
-          tmp.copy(midRidgeCol).lerp(valleyCol, vMask * 0.8);
+        // South valley opens softly into hazy alpine blue.
+        if (sinA > 0.38) {
+          const vMask = THREE.MathUtils.smoothstep(sinA, 0.38, 0.92) * t;
+          y = THREE.MathUtils.lerp(y, -8 + wave * 32, vMask * 0.78);
+          tmp.copy(midRidgeCol).lerp(valleyCol, vMask * 0.82);
         } else {
-          const crag = THREE.MathUtils.clamp((y - 120) / 170, 0, 1);
+          const crag = THREE.MathUtils.clamp((y - 210) / 260, 0, 1);
           tmp.copy(midRidgeCol).lerp(rockRidgeCol, crag * 0.62);
-          if (y > 235) tmp.lerp(innerCol, THREE.MathUtils.clamp((y - 235) / 90, 0, 0.65));
+          if (y > 380) tmp.lerp(innerCol, THREE.MathUtils.clamp((y - 380) / 160, 0, 0.65));
         }
       }
 
@@ -281,7 +285,7 @@ function AlpineSkyDome() {
 
   return (
     <mesh name="alpine-sky-dome" renderOrder={-10}>
-      <sphereGeometry args={[1520, 32, 20]} />
+      <sphereGeometry args={[4200, 32, 20]} />
       <primitive object={material} attach="material" />
     </mesh>
   );
@@ -293,7 +297,7 @@ function VillageZoneHighlight() {
 
   const lineObj = useMemo(() => {
     const pts: THREE.Vector3[] = [];
-    const cornerR = 22;
+    const cornerR = 36;
     const hw = VILLAGE_HALF_W - cornerR;
     const hd = VILLAGE_HALF_D - cornerR;
     const corners = [
@@ -309,7 +313,7 @@ function VillageZoneHighlight() {
         const a = THREE.MathUtils.lerp(c.a0, c.a1, i / steps);
         const x = c.cx + Math.cos(a) * cornerR;
         const z = c.cz + Math.sin(a) * cornerR;
-        pts.push(new THREE.Vector3(x, getHeight(x, z) + 0.55, z));
+        pts.push(new THREE.Vector3(x, getHeight(x, z) + 0.85, z));
       }
     }
     pts.push(pts[0].clone());
@@ -382,7 +386,7 @@ function TerrainWorld() {
         <meshStandardMaterial
           map={terrainTex.map}
           bumpMap={terrainTex.bumpMap}
-          bumpScale={1.4}
+          bumpScale={2.0}
           roughnessMap={terrainTex.roughnessMap}
           roughness={1.0}
           metalness={0.02}
@@ -434,7 +438,7 @@ export function MountainScene() {
     <Canvas
       dpr={[1, 1.75]}
       shadows
-      camera={{ position: [245, 255, 475], fov: 45, near: 1.5, far: 2600 }}
+      camera={{ position: [560, 560, 1080], fov: 45, near: 2.5, far: 6500 }}
       gl={{
         antialias: true,
         powerPreference: 'high-performance',
@@ -443,7 +447,7 @@ export function MountainScene() {
       }}
     >
       <color attach="background" args={[FOG_COLOR]} />
-      <fogExp2 attach="fog" args={[FOG_COLOR, 0.00055]} />
+      <fogExp2 attach="fog" args={[FOG_COLOR, 0.00028]} />
 
       <AlpineSkyDome />
 
@@ -455,18 +459,18 @@ export function MountainScene() {
         color="#fff6e8"
         castShadow
         shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-440}
-        shadow-camera-right={440}
-        shadow-camera-top={440}
-        shadow-camera-bottom={-440}
-        shadow-camera-near={60}
-        shadow-camera-far={1200}
+        shadow-camera-left={-980}
+        shadow-camera-right={980}
+        shadow-camera-top={980}
+        shadow-camera-bottom={-980}
+        shadow-camera-near={120}
+        shadow-camera-far={2800}
         shadow-bias={-0.0004}
-        shadow-normalBias={0.45}
+        shadow-normalBias={0.85}
       />
       <directionalLight
-        position={[-240, 150, -180]}
-        intensity={0.35}
+        position={[-580, 360, -440]}
+        intensity={0.38}
         color="#9bc2ef"
         castShadow={false}
       />

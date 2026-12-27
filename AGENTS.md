@@ -2,7 +2,7 @@
 
 ## Scope & Core Fantasy
 Single-mountain 3D ski resort tycoon set in the French Alps. NO playable skier mode.
-- One large mountain (`800 × 800 m`, Y-up, right-handed, `x, z ∈ [-400, 400]`, valley `y ≈ 0`, summit `y ≈ 260–290 m`).
+- One large mountain (`1800 × 1800 m`, Y-up, right-handed, `x, z ∈ [-900, 900]`, valley `y ≈ 0–25 m`, summit `y ≈ 320–480 m`).
 - Semi-realistic French Alps aesthetic: textured procedural snow/granite/scree, dense instanced fir trees (`épicéas`), soft shadows, crisp Alpine sky + distance fog.
 - English UI with authentic **French piste grading**: `Verte`, `Bleue`, `Rouge`, `Noire`.
 - Desktop (mouse + keyboard) AND Touch/Tablet (pinch-zoom, 2-finger pan/orbit, 1-finger drag-carve when a build tool is active).

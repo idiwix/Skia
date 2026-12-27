@@ -1,15 +1,20 @@
 import type { Vec3 } from '../types';
 
-export const TERRAIN_SIZE = 800;
-export const TERRAIN_HALF = 400;
-export const TREELINE_Y = 165;
+export const TERRAIN_SIZE = 1800;
+export const TERRAIN_HALF = 900;
+export const TREELINE_Y = 230;
 export const DEFAULT_TERRAIN_SEED = 42073;
 
 export const VILLAGE_CENTER_X = 0;
-export const VILLAGE_CENTER_Z = 305;
-export const VILLAGE_HALF_W = 108;
-export const VILLAGE_HALF_D = 41;
-export const VILLAGE_ELEVATION = 17;
+export const VILLAGE_CENTER_Z = 470;
+export const VILLAGE_HALF_W = 190;
+export const VILLAGE_HALF_D = 88;
+export const VILLAGE_ELEVATION = 18;
+
+export const MID_STATION_X = 15;
+export const MID_STATION_Z = -45;
+export const SUMMIT_PEAK_X = 80;
+export const SUMMIT_PEAK_Z = -540;
 
 let currentSeed = DEFAULT_TERRAIN_SEED;
 let perm = new Uint8Array(512);
@@ -126,8 +131,8 @@ function ridgedMultifractal2D(x: number, z: number, octaves: number): number {
 
   for (let i = 0; i < octaves; i++) {
     const n = noise2D(x * freq, z * freq);
-    // Softened abs produces crisp Alpine arêtes without razor-thin vertical spikes.
-    let signal = 1 - Math.sqrt(n * n + 0.0085);
+    // Softened abs yields crisp Alpine arêtes without vertical spikes.
+    let signal = 1 - Math.sqrt(n * n + 0.01);
     signal = signal * signal * weight;
     weight = clamp(signal * 1.65, 0.2, 1);
     sum += signal * amp;
@@ -190,108 +195,172 @@ function distToSegment(
 }
 
 function computeRawAlpineHeight(x: number, z: number): number {
-  // Subtle coordinate warping so gullies and ridges feel organically carved by glaciers.
-  const warpX = fbm2D(x * 0.0028 + 3.1, z * 0.0028 - 1.7, 3) * 34;
-  const warpZ = fbm2D(x * 0.0028 - 5.4, z * 0.0028 + 2.9, 3) * 28;
+  // Domain warp so ridges, bowls, and couloirs flow like glacially carved French Alps rock.
+  const warpX = fbm2D(x * 0.00125 + 3.1, z * 0.00125 - 1.7, 3) * 62;
+  const warpZ = fbm2D(x * 0.00125 - 5.4, z * 0.00125 + 2.9, 3) * 52;
   const wx = x + warpX;
   const wz = z + warpZ;
 
-  // Base slope descending from the high northern massif (z = -340) to the valley (z = 360).
-  const northT = clamp((310 - wz) / 600, 0, 1.15);
-  let h = 10 + Math.pow(northT, 1.38) * 188;
+  // Base north-rising massif gradient from south valley (z = 420) to crest (z = -540).
+  const northT = clamp((420 - wz) / 960, 0, 1.05);
+  let h = 14 + Math.pow(northT, 1.28) * 268;
 
-  // Back slope falloff near the far north edge so the summit forms a dramatic ridge line.
-  const backFalloff = smoothstep(-245, -398, z);
-  h -= backFalloff * 78;
+  // East/West ridge asymmetry so the mountain reads as a multi-face massif, not a slab.
+  const eastLift = smoothstep(-140, 380, x) * smoothstep(280, -320, z);
+  h += eastLift * 54;
 
-  // Primary summit massif (-12, -255), plus framing French Alps cirque shoulders.
-  const mainPeak = gaussian2D(wx, wz, -12, -252, 132, 108);
-  const westPeak = gaussian2D(wx, wz, -228, -210, 135, 118);
-  const eastPeak = gaussian2D(wx, wz, 218, -186, 138, 120);
-  h += mainPeak * 84 + westPeak * 66 + eastPeak * 62;
+  // --- Broad jagged main crest & sub-peaks (y ≈ 320–480 m, distinct unclipped silhouettes) ---
+  // Grand Sommet (main peak near 80, -540)
+  const grandSommet = gaussian2D(wx, wz, SUMMIT_PEAK_X, SUMMIT_PEAK_Z, 210, 170);
+  // Aiguille de l'Est (dramatic eastern summit shoulder)
+  const aiguilleEst = gaussian2D(wx, wz, 420, -440, 185, 165);
+  // Pointe Nord-Ouest (western ridge crest)
+  const pointeNW = gaussian2D(wx, wz, -320, -490, 200, 175);
+  // Dent du Glacier (craggy sub-peak framing the glacial cirque)
+  const dentGlacier = gaussian2D(wx, wz, 270, -280, 140, 125);
+  // Pointe du Soleil (sunny western bowl headwall)
+  const pointeSoleil = gaussian2D(wx, wz, -550, -340, 195, 170);
 
-  // Flanking outer ridges framing the ski bowl like a classic Alpine amphitheatre.
-  const westFlank = smoothstep(-165, -385, x) * smoothstep(265, -130, z);
-  const eastFlank = smoothstep(165, 385, x) * smoothstep(265, -130, z);
-  h += (westFlank * 48 + eastFlank * 44) * (0.75 + 0.25 * ridgedMultifractal2D(wx * 0.004, wz * 0.004, 3));
+  h +=
+    grandSommet * 165 +
+    aiguilleEst * 132 +
+    pointeNW * 102 +
+    dentGlacier * 108 +
+    pointeSoleil * 78;
 
-  // Add ridged multifractal alpine arêtes (dramatic up high, gentle below treeline).
-  const upperMask = smoothstep(55, -160, z);
-  const ridged = ridgedMultifractal2D(wx * 0.0046 + 7.2, wz * 0.0046 - 3.9, 4);
-  const ridgedDetail = ridgedMultifractal2D(x * 0.0085 - 2.1, z * 0.0085 + 4.3, 3);
-  h += (ridged - 0.36) * (10 + upperMask * 44);
-  h += (ridgedDetail - 0.42) * (2.5 + upperMask * 14);
+  // Connecting jagged crest arête between Pointe NW, Grand Sommet, and Aiguille de l'Est.
+  const westCrest = distToSegment(wx, wz, -320, -490, 80, -540);
+  h += Math.exp(-(westCrest.dist * westCrest.dist) / (2 * 92 * 92)) * 46;
+  const eastCrest = distToSegment(wx, wz, 80, -540, 420, -440);
+  h += Math.exp(-(eastCrest.dist * eastCrest.dist) / (2 * 86 * 86)) * 52;
 
-  // Smooth rolling micro-undulation on mid & lower snowfields.
-  const roll = fbm2D(x * 0.0055 + 11.3, z * 0.0055 - 8.7, 3);
-  h += roll * (11 - upperMask * 4);
+  // Crisp rocky detail via ridged multifractal (dramatic up high, gentle in bowls/valley).
+  const highRockMask = smoothstep(85, -300, z);
+  const ridgedMacro = ridgedMultifractal2D(wx * 0.0022 + 7.2, wz * 0.0022 - 3.9, 4);
+  const ridgedMid = ridgedMultifractal2D(x * 0.0044 - 2.1, z * 0.0044 + 4.3, 3);
+  h += (ridgedMacro - 0.36) * (16 + highRockMask * 62);
+  h += (ridgedMid - 0.42) * (4 + highRockMask * 22);
 
-  // Carve upper couloirs descending from the cirque to the mid-mountain shelf (Rouge/Noire terrain).
-  const couloirWest = distToSegment(x, z, -125, -205, -72, -32);
-  const cwProfile = Math.exp(-(couloirWest.dist * couloirWest.dist) / (2 * 44 * 44));
-  h -= cwProfile * (16 + Math.sin(couloirWest.t * Math.PI) * 14);
+  // Rolling Alpine meadow undulations.
+  const roll = fbm2D(x * 0.0026 + 11.3, z * 0.0026 - 8.7, 3);
+  h += roll * (18 - highRockMask * 5);
 
-  const couloirEast = distToSegment(x, z, 96, -198, 66, -24);
-  const ceProfile = Math.exp(-(couloirEast.dist * couloirEast.dist) / (2 * 42 * 42));
-  h -= ceProfile * (15 + Math.sin(couloirEast.t * Math.PI) * 13);
+  // --- Steep glacial cirque & couloirs on the East / NE upper face ---
+  const cirqueMask = gaussian2D(wx, wz, 225, -315, 185, 138);
+  h -= cirqueMask * 42;
 
-  // Subtle spine ridge between the two upper couloirs for rock cliff contrast.
-  const centerSpine = distToSegment(x, z, -10, -238, -2, -98);
-  const spineProfile = Math.exp(-(centerSpine.dist * centerSpine.dist) / (2 * 34 * 34));
-  h += spineProfile * (15 * (1 - centerSpine.t * 0.45));
+  // Three carved couloirs descending from the upper crest toward the central plateau & east bowl.
+  const couloirWest = distToSegment(x, z, -120, -460, -75, -120);
+  h -=
+    Math.exp(-(couloirWest.dist * couloirWest.dist) / (2 * 56 * 56)) *
+    (26 + Math.sin(couloirWest.t * Math.PI) * 22);
 
-  // Wide mid-mountain shelf around z = -55..55, x = -185..185 (target y = 110..130m).
-  const shelfMask = roundedRectMask(x, z, 0, 0, 170, 52, 42, 82);
-  const shelfTarget =
-    120 +
-    fbm2D(x * 0.0055 + 4.1, z * 0.0055 - 6.2, 2) * 5.5 -
-    (z / 55) * 6;
-  h = lerp(h, shelfTarget, shelfMask * 0.78);
+  const couloirCentral = distToSegment(x, z, 115, -490, 95, -130);
+  h -=
+    Math.exp(-(couloirCentral.dist * couloirCentral.dist) / (2 * 52 * 52)) *
+    (34 + Math.sin(couloirCentral.t * Math.PI) * 28);
 
-  // Natural steady fall line from mid-shelf (z = 48) down to front de neige (z = 265),
-  // avoiding smoothstep's steep 1.5x middle bump so bowls remain inviting for Verte/Bleue runs.
-  const lowerT = clamp((z - 42) / 226, 0, 1);
-  const lowerApronMask = smoothstep(18, 68, z) * (1 - smoothstep(255, 310, z));
-  const lowerBase = lerp(113, 18, lowerT);
+  const couloirEast = distToSegment(x, z, 355, -410, 290, -85);
+  h -=
+    Math.exp(-(couloirEast.dist * couloirEast.dist) / (2 * 64 * 64)) *
+    (38 + Math.sin(couloirEast.t * Math.PI) * 26);
 
-  // Lower western sweeping bowl for Verte / Bleue pistes.
-  const westBowl = distToSegment(x, z, -155, 48, -102, 265);
-  const wbMask = Math.exp(-(westBowl.dist * westBowl.dist) / (2 * 82 * 82));
-  h = lerp(h, lowerBase - 2 + fbm2D(x * 0.005, z * 0.005, 2) * 2.5, wbMask * lowerApronMask * 0.78);
+  // Central rocky arête spine rising north from the mid-mountain hub up toward Grand Sommet.
+  const centralArete = distToSegment(x, z, 28, -485, 12, -135);
+  h +=
+    Math.exp(-(centralArete.dist * centralArete.dist) / (2 * 48 * 48)) *
+    (30 * (1 - centralArete.t * 0.42));
 
-  // Lower eastern scenic gully for Bleue / Rouge runs.
-  const eastGully = distToSegment(x, z, 152, 52, 98, 262);
-  const egMask = Math.exp(-(eastGully.dist * eastGully.dist) / (2 * 68 * 68));
-  h = lerp(h, lowerBase + 1 + fbm2D(x * 0.006 + 2.3, z * 0.006 - 1.4, 2) * 3.0, egMask * lowerApronMask * 0.68);
+  // --- Face 2: Broad central ridge & mid-mountain plateau (y ≈ 150–210 m) ---
+  const midPlateauMask = roundedRectMask(x, z, MID_STATION_X, MID_STATION_Z, 195, 98, 72, 115);
+  const midTarget =
+    182 +
+    fbm2D(x * 0.0026 + 4.1, z * 0.0026 - 6.2, 2) * 10 -
+    ((z - MID_STATION_Z) / 98) * 10;
+  h = lerp(h, midTarget, midPlateauMask * 0.9);
 
-  // Central front-facing piste corridor running straight toward the village plateau.
-  const centerBowl = distToSegment(x, z, 0, 42, 0, 265);
-  const cbMask = Math.exp(-(centerBowl.dist * centerBowl.dist) / (2 * 60 * 60));
-  h = lerp(h, lowerBase + 1, cbMask * lowerApronMask * 0.74);
+  // Broad central spur descending from the mid-station hub toward the valley (Bleue/Rouge cruisers).
+  const centralSpur = distToSegment(x, z, 15, 35, 5, 365);
+  const spurApron = smoothstep(5, 85, z) * (1 - smoothstep(320, 420, z));
+  const spurMask = Math.exp(-(centralSpur.dist * centralSpur.dist) / (2 * 155 * 155));
+  const spurTarget = lerp(168, 22, centralSpur.t);
+  h = lerp(h, spurTarget + fbm2D(x * 0.003, z * 0.003, 2) * 7, spurMask * spurApron * 0.68);
 
-  // Outer southern valley floor (z > 345) eases gently down to y ≈ 5..12m.
-  const valleyDrop = smoothstep(325, 410, z);
-  h = lerp(h, 6 + fbm2D(x * 0.007, z * 0.007, 2) * 2.0, valleyDrop * 0.58);
+  // --- Face 1: Gentle sunny West Bowl (Verte / Bleue sweeping terrain) ---
+  const westSaddle = gaussian2D(x, z, -355, -225, 195, 145);
+  h = lerp(h, 198 + fbm2D(x * 0.003, z * 0.003, 2) * 8, westSaddle * 0.62);
 
-  // Gentle front de neige village plateau (z = 260..350, x = -112..112) leveled to y ≈ 17m.
+  const westBowlLine = distToSegment(x, z, -410, -200, -260, 345);
+  const wbApron = smoothstep(-290, -120, z) * (1 - smoothstep(325, 445, z));
+  const wbMask = Math.exp(-(westBowlLine.dist * westBowlLine.dist) / (2 * 245 * 245));
+  // Gentle ~24-28% straight fall line (10-18% winding Verte/Bleue pistes across the sunlit bowl).
+  const wbTarget = lerp(176, 20, Math.pow(westBowlLine.t, 0.95));
+  const wbMicro = fbm2D(x * 0.0024 + 1.9, z * 0.0024 - 2.4, 2) * 6;
+  h = lerp(h, wbTarget + wbMicro, wbMask * wbApron * 0.88);
+
+  // Secondary gentle east-lower runout gully linking the glacial cirque down to the valley.
+  const eastRunout = distToSegment(x, z, 330, -85, 295, 360);
+  const erApron = smoothstep(-105, 10, z) * (1 - smoothstep(320, 425, z));
+  const erMask = Math.exp(-(eastRunout.dist * eastRunout.dist) / (2 * 145 * 145));
+  const erTarget = lerp(192, 22, Math.pow(eastRunout.t, 0.98));
+  h = lerp(h, erTarget + fbm2D(x * 0.0032 + 6.1, z * 0.0032, 2) * 6, erMask * erApron * 0.72);
+
+  // --- Back-side alpine pass behind the main crest (separates main ridge from north horizon) ---
+  const backDip = smoothstep(-585, -720, z) * (1 - smoothstep(-740, -885, z));
+  h -= backDip * 95;
+
+  // --- South Valley Floor & Front de Neige (z ∈ [320, 620], y ≈ 0–25 m) ---
+  const valleyMask = roundedRectMask(x, z, 0, 515, 455, 200, 140, 175);
+  const valleyFloor = 13 + fbm2D(x * 0.0025, z * 0.0025, 2) * 5.5 + ((620 - clamp(z, 320, 660)) / 340) * 6;
+  h = lerp(h, valleyFloor, valleyMask * 0.9);
+
+  // Outer far south valley floor eases smoothly down to y ≈ 5–16 m.
+  const southEdge = smoothstep(590, 900, z);
+  h = lerp(h, 9 + fbm2D(x * 0.0026, z * 0.0026, 2) * 4, southEdge * 0.62);
+
+  // --- Surrounding secondary flanking peaks & valley-framing horizon ridges ---
+  const westWallMask = smoothstep(-570, -890, x);
+  const eastWallMask = smoothstep(570, 890, x);
+  const northWallMask = smoothstep(-695, -900, z);
+
+  const wallRidgeNoise =
+    0.58 + 0.42 * ridgedMultifractal2D(x * 0.0028 + 13.7, z * 0.0028 - 9.3, 3);
+  const flankSouthTaper = smoothstep(820, -280, z);
+
+  const westFlankTarget = (118 + flankSouthTaper * 230) * wallRidgeNoise;
+  const eastFlankTarget = (126 + flankSouthTaper * 255) * wallRidgeNoise;
+  const northBackdropTarget = (255 + 145 * ridgedMultifractal2D(x * 0.0024 - 4.1, z * 0.0024 + 8.3, 3));
+
+  h = lerp(h, Math.max(h, westFlankTarget), westWallMask * 0.88);
+  h = lerp(h, Math.max(h, eastFlankTarget), eastWallMask * 0.88);
+  h = lerp(h, Math.max(h, northBackdropTarget), northWallMask * 0.82);
+
+  // Gentle extra secondary framing peaks in the outer flanks.
+  h +=
+    gaussian2D(x, z, -790, 220, 145, 195) * 85 +
+    gaussian2D(x, z, 790, 180, 150, 205) * 95 +
+    gaussian2D(x, z, -770, -490, 185, 190) * 92 +
+    gaussian2D(x, z, 780, -460, 185, 195) * 96;
+
+  // --- Leveled Front de Neige village plateau (x ∈ [-190, 190], z ∈ [382, 558]) ---
   const villageMask = roundedRectMask(
     x,
     z,
     VILLAGE_CENTER_X,
     VILLAGE_CENTER_Z,
-    VILLAGE_HALF_W + 4,
-    VILLAGE_HALF_D + 4,
-    24,
-    56,
+    VILLAGE_HALF_W + 10,
+    VILLAGE_HALF_D + 10,
+    38,
+    78,
   );
-  const villageMicro = fbm2D(x * 0.01, z * 0.01, 2) * 0.65;
+  const villageMicro = fbm2D(x * 0.006, z * 0.006, 2) * 0.7;
   h = lerp(h, VILLAGE_ELEVATION + villageMicro, villageMask * 0.99);
 
-  // Clamp subtle summit band so peaks land cleanly in 265..286m regardless of seed.
-  if (h > 250) {
-    h = 250 + (h - 250) * 0.55;
+  // Smooth exponential compression above 375m so peaks form sharp spires inside 320–478m with zero flat clipping.
+  if (h > 375) {
+    h = 375 + 102 * Math.tanh((h - 375) / 145);
   }
-  return clamp(h, 0, 288);
+  return clamp(h, 0, 480);
 }
 
 /** Deterministic single-source-of-truth terrain height in meters (Y-up). */
@@ -301,7 +370,7 @@ export function getHeight(x: number, z: number): number {
 
 /** Normalized surface normal computed via central finite differences. */
 export function getNormal(x: number, z: number): Vec3 {
-  const eps = 1.0;
+  const eps = 1.5;
   const hL = getHeight(x - eps, z);
   const hR = getHeight(x + eps, z);
   const hD = getHeight(x, z - eps);
@@ -316,7 +385,7 @@ export function getNormal(x: number, z: number): Vec3 {
 
 /** Terrain slope percentage (rise / run * 100) via central finite differences. */
 export function getSlopePct(x: number, z: number): number {
-  const eps = 1.0;
+  const eps = 1.5;
   const dx = (getHeight(x + eps, z) - getHeight(x - eps, z)) / (2 * eps);
   const dz = (getHeight(x, z + eps) - getHeight(x, z - eps)) / (2 * eps);
   return Math.hypot(dx, dz) * 100;
@@ -331,9 +400,9 @@ export function isInVillageZone(x: number, z: number): boolean {
     VILLAGE_CENTER_Z,
     VILLAGE_HALF_W,
     VILLAGE_HALF_D,
-    22,
-    4,
+    36,
+    6,
   );
   if (mask < 0.85) return false;
-  return getSlopePct(x, z) < 12;
+  return getSlopePct(x, z) < 10;
 }

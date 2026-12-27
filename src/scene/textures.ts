@@ -236,7 +236,7 @@ export function sampleTerrainGrid(resolution: number): TerrainGridData {
   }
 
   // Approximate local concavity ambient occlusion from height Laplacian.
-  const step = Math.max(1, Math.round(resolution / 72));
+  const step = Math.max(1, Math.round(resolution / 64));
   for (let iz = 0; iz <= resolution; iz++) {
     const iz0 = Math.max(0, iz - step);
     const iz1 = Math.min(resolution, iz + step);
@@ -252,7 +252,7 @@ export function sampleTerrainGrid(resolution: number): TerrainGridData {
           heights[iz1 * side + ix]);
       // Positive diff => valley/bowl/gully (slightly shaded); negative => ridge (crisp bright).
       const diff = avg - center;
-      ao[iz * side + ix] = clamp(0.96 - diff * 0.016, 0.77, 1.04);
+      ao[iz * side + ix] = clamp(0.96 - diff * 0.011, 0.76, 1.04);
     }
   }
 
@@ -338,29 +338,29 @@ export function buildTerrainTextures(grid: TerrainGridData): TerrainTextureSet {
       const nz = sampleGridBilinear(grid.normals, side, gx, gz, 3, 2);
       const villageW = sampleGridBilinear(villageFloat, side, gx, gz);
 
-      // Tile coordinates for high-frequency material detail across 800x800m.
-      const tx = (px * 11) & (TILE_SIZE - 1);
-      const ty = (py * 11) & (TILE_SIZE - 1);
+      // Tile coordinates for crisp high-frequency material detail across 1800x1800m.
+      const tx = (px * 19) & (TILE_SIZE - 1);
+      const ty = (py * 19) & (TILE_SIZE - 1);
       const tIdx = ty * TILE_SIZE + tx;
 
       // Secondary macro breakup noise prevents uniform contour stripes.
       const breakup =
-        (tileNoise(u * 14, v * 14, 14, seed + 907) - 0.5) * 11 +
-        (tileNoise(u * 30, v * 30, 30, seed + 971) - 0.5) * 5;
+        (tileNoise(u * 18, v * 18, 18, seed + 907) - 0.5) * 11 +
+        (tileNoise(u * 36, v * 36, 36, seed + 971) - 0.5) * 5;
       const adjSlope = slope + breakup * 0.65;
 
       // Sun/wind facing mask: south/west slopes get slight icy scouring; north hollows retain deep snow.
       const sunExpose = clamp(nx * 0.55 + nz * 0.65, -1, 1);
-      const elevMask = smoothstep(138, 232, h);
+      const elevMask = smoothstep(195, 385, h);
 
-      // Scree transition around 35..54%, granite cliffs above 48..66% (lower threshold high up).
-      const rockStart = lerp(52, 39, elevMask);
+      // Scree transition around 35..54%, granite cliffs above 48..66% (lower threshold high up in cirque).
+      const rockStart = lerp(52, 35, elevMask);
       const screeMask = smoothstep(rockStart - 16, rockStart + 1, adjSlope) * (1 - villageW * 0.9);
-      const cliffMask = smoothstep(rockStart - 1, rockStart + 16, adjSlope + sunExpose * 4.5);
+      const cliffMask = smoothstep(rockStart - 1, rockStart + 15, adjSlope + sunExpose * 4.5);
 
-      // Wind-scoured blue-ice sheen on exposed high ridges.
+      // Wind-scoured blue-ice sheen on exposed high glacial ridges.
       const ridgeIceMask =
-        smoothstep(178, 250, h) *
+        smoothstep(275, 415, h) *
         smoothstep(18, 42, adjSlope) *
         (1 - cliffMask) *
         (0.45 + 0.55 * smoothstep(-0.2, 0.7, -nx * 0.5 + nz * 0.35));
@@ -373,14 +373,14 @@ export function buildTerrainTextures(grid: TerrainGridData): TerrainTextureSet {
       let roughV = snow.rough[tIdx];
 
       // Subtle cool shadow blue on north-facing snowfields.
-      const northShade = smoothstep(0.1, -0.7, nz) * 0.14;
-      colR = lerp(colR, 198, northShade);
-      colG = lerp(colG, 219, northShade);
+      const northShade = smoothstep(0.1, -0.7, nz) * 0.16;
+      colR = lerp(colR, 194, northShade);
+      colG = lerp(colG, 217, northShade);
       colB = lerp(colB, 242, northShade);
 
       // Groomed / compacted front de neige plaza tone.
       if (villageW > 0.01) {
-        const cord = Math.sin((xWorld + zWorld * 0.15) * 1.15) * 3.5;
+        const cord = Math.sin((xWorld + zWorld * 0.15) * 0.85) * 3.5;
         colR = lerp(colR, 224 + cord, villageW * 0.35);
         colG = lerp(colG, 234 + cord, villageW * 0.35);
         colB = lerp(colB, 245 + cord * 0.8, villageW * 0.35);
@@ -389,8 +389,8 @@ export function buildTerrainTextures(grid: TerrainGridData): TerrainTextureSet {
 
       // Icy wind-scoured high ridges.
       if (ridgeIceMask > 0.01) {
-        colR = lerp(colR, 178, ridgeIceMask * 0.62);
-        colG = lerp(colG, 210, ridgeIceMask * 0.62);
+        colR = lerp(colR, 174, ridgeIceMask * 0.62);
+        colG = lerp(colG, 208, ridgeIceMask * 0.62);
         colB = lerp(colB, 238, ridgeIceMask * 0.62);
         roughV = lerp(roughV, 82, ridgeIceMask * 0.75);
       }
@@ -415,12 +415,12 @@ export function buildTerrainTextures(grid: TerrainGridData): TerrainTextureSet {
       }
 
       // Faint mossy/pine-needle floor darkening deep under treeline in flat forest pockets.
-      if (h < 120 && slope < 28 && villageW < 0.05) {
-        const forestNoise = tileNoise(u * 22, v * 22, 22, seed + 1231);
-        const duff = smoothstep(120, 48, h) * smoothstep(0.55, 0.9, forestNoise) * 0.14;
-        colR = lerp(colR, 168, duff);
-        colG = lerp(colG, 186, duff);
-        colB = lerp(colB, 198, duff);
+      if (h < 185 && slope < 28 && villageW < 0.05) {
+        const forestNoise = tileNoise(u * 26, v * 26, 26, seed + 1231);
+        const duff = smoothstep(185, 55, h) * smoothstep(0.54, 0.9, forestNoise) * 0.14;
+        colR = lerp(colR, 164, duff);
+        colG = lerp(colG, 184, duff);
+        colB = lerp(colB, 196, duff);
       }
 
       const o = (py * WORLD_TEX_SIZE + px) * 4;
