@@ -3,5 +3,5 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
-  base: '/your-repo-name/', // Keep the leading and trailing slashes
+  base: '/Skia/', // Keep the leading and trailing slashes
 })
