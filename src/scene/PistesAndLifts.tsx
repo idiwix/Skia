@@ -1,4 +1,4 @@
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import {
@@ -13,7 +13,10 @@ import { GRADE_META } from '../sim/grading';
 import { getHeight } from '../sim/terrain';
 import { useUiStore } from '../store/uiStore';
 import type { Lift, Piste, SelectedEntity, Vec3 } from '../types';
-import { createCorduroyTexture } from './textures';
+import {
+  type CorduroySnowTextureSet,
+  createCorduroySnowTextures,
+} from './textures/snowTextures';
 import {
   type StationDimensions,
   createLiftCarrierResources,
@@ -26,6 +29,12 @@ const MAX_BARRIERS = 512;
 const MAX_PYLONS = 512;
 const MAX_CHAIRS = 1024;
 const MAX_CABINS = 512;
+
+const JALON_CULL_SQ = 360 * 360;
+const BARRIER_CULL_SQ = 400 * 400;
+const SHEAVE_CULL_SQ = 360 * 360;
+const DETAIL_CULL_SQ = 380 * 380;
+const CAM_MOVE_SQ = 15 * 15;
 
 /**
  * Builds a terrain-conforming piste ribbon with 5 cross-section vertices per sample
@@ -226,7 +235,8 @@ function isEntityMatch(
 
 interface PisteMeshProps {
   piste: Piste;
-  corduroyTex: THREE.CanvasTexture;
+  corduroyTex: CorduroySnowTextureSet;
+  resortSnowConditionPct: number;
   isSelected: boolean;
   isEraseHover: boolean;
 }
@@ -234,6 +244,7 @@ interface PisteMeshProps {
 function PisteRibbonMesh({
   piste,
   corduroyTex,
+  resortSnowConditionPct,
   isSelected,
   isEraseHover,
 }: PisteMeshProps) {
@@ -246,14 +257,32 @@ function PisteRibbonMesh({
     return () => geometry.dispose();
   }, [geometry]);
 
+  const pisteQuality =
+    (piste as Piste & { condition?: number }).condition ??
+    piste.avgSnowQuality ??
+    100;
+  const resortFactor = THREE.MathUtils.lerp(
+    0.75,
+    1.0,
+    THREE.MathUtils.clamp(resortSnowConditionPct / 100, 0, 1),
+  );
+  const condition = THREE.MathUtils.clamp(
+    (pisteQuality / 100) * resortFactor,
+    0,
+    1,
+  );
+
   const gradeColor = GRADE_META[piste.grade].color;
-  const tintColor = isEraseHover
-    ? '#fca5a5'
-    : isSelected
-      ? '#bae6fd'
-      : piste.isOpen
-        ? '#f8fbff'
-        : '#dbeafe';
+  const tintColor = useMemo(() => {
+    if (isEraseHover) return '#fca5a5';
+    if (isSelected) return '#bae6fd';
+    if (!piste.isOpen) return '#dbeafe';
+    const col = new THREE.Color('#dce7f4').lerp(
+      new THREE.Color('#fafdff'),
+      condition,
+    );
+    return `#${col.getHexString()}`;
+  }, [isEraseHover, isSelected, piste.isOpen, condition]);
 
   return (
     <group>
@@ -264,11 +293,16 @@ function PisteRibbonMesh({
         userData={{ entityKind: 'piste', entityId: piste.id }}
       >
         <meshStandardMaterial
-          map={corduroyTex}
+          map={corduroyTex.map}
+          bumpMap={
+            condition < 0.65 ? corduroyTex.wornBumpMap : corduroyTex.bumpMap
+          }
+          bumpScale={THREE.MathUtils.lerp(1.15, 0.72, condition)}
+          roughnessMap={corduroyTex.roughnessMap}
+          roughness={THREE.MathUtils.lerp(0.95, 0.76, condition)}
           color={tintColor}
           transparent
           opacity={piste.isOpen ? 0.94 : 0.7}
-          roughness={0.62}
           metalness={0.02}
           depthWrite={false}
           polygonOffset
@@ -306,11 +340,21 @@ function LiftStationAndCable({
 }: LiftAssemblyProps) {
   const spec = LIFT_CATALOG[lift.type];
 
+  const baseGlassRef = useRef<THREE.Mesh>(null);
+  const baseEmissiveRef = useRef<THREE.Mesh>(null);
+  const topGlassRef = useRef<THREE.Mesh>(null);
+  const topEmissiveRef = useRef<THREE.Mesh>(null);
+  const lastCamRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
+
   const cableGeo = useMemo(() => buildLiftCableGeometry(lift), [lift]);
 
   useEffect(() => {
     return () => cableGeo.dispose();
   }, [cableGeo]);
+
+  useEffect(() => {
+    lastCamRef.current.set(Infinity, Infinity, Infinity);
+  }, [lift.basePos, lift.topPos]);
 
   const dims = useMemo<StationDimensions>(
     () => ({
@@ -339,6 +383,31 @@ function LiftStationAndCable({
     };
   }, [baseStationRes, topStationRes]);
 
+  useFrame(({ camera }) => {
+    if (camera.position.distanceToSquared(lastCamRef.current) <= CAM_MOVE_SQ) {
+      return;
+    }
+    lastCamRef.current.copy(camera.position);
+
+    const camX = camera.position.x;
+    const camY = camera.position.y;
+    const camZ = camera.position.z;
+
+    const bdx = lift.basePos.x - camX;
+    const bdy = lift.basePos.y - camY;
+    const bdz = lift.basePos.z - camZ;
+    const baseVis = bdx * bdx + bdy * bdy + bdz * bdz < DETAIL_CULL_SQ;
+    if (baseGlassRef.current) baseGlassRef.current.visible = baseVis;
+    if (baseEmissiveRef.current) baseEmissiveRef.current.visible = baseVis;
+
+    const tdx = lift.topPos.x - camX;
+    const tdy = lift.topPos.y - camY;
+    const tdz = lift.topPos.z - camZ;
+    const topVis = tdx * tdx + tdy * tdy + tdz * tdz < DETAIL_CULL_SQ;
+    if (topGlassRef.current) topGlassRef.current.visible = topVis;
+    if (topEmissiveRef.current) topEmissiveRef.current.visible = topVis;
+  });
+
   const yaw = Math.atan2(
     lift.topPos.x - lift.basePos.x,
     lift.topPos.z - lift.basePos.z,
@@ -364,10 +433,18 @@ function LiftStationAndCable({
           receiveShadow
         />
         {hasGlass && (
-          <mesh geometry={res.glassGeometry} material={res.glassMaterial} />
+          <mesh
+            ref={isTop ? topGlassRef : baseGlassRef}
+            geometry={res.glassGeometry}
+            material={res.glassMaterial}
+          />
         )}
         {hasEmissive && (
-          <mesh geometry={res.emissiveGeometry} material={res.emissiveMaterial} />
+          <mesh
+            ref={isTop ? topEmissiveRef : baseEmissiveRef}
+            geometry={res.emissiveGeometry}
+            material={res.emissiveMaterial}
+          />
         )}
 
         {/* Selection / Erase highlight ring */}
@@ -404,13 +481,46 @@ function LiftStationAndCable({
   );
 }
 
+interface JalonRecord {
+  x: number;
+  y: number;
+  z: number;
+  shaftMatrix: Float32Array;
+  capMatrix: Float32Array;
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface BarrierRecord {
+  x: number;
+  y: number;
+  z: number;
+  matrix: Float32Array;
+}
+
+interface SheaveRecord {
+  x: number;
+  y: number;
+  z: number;
+  matrix: Float32Array;
+}
+
 export function PistesAndLifts() {
+  const gl = useThree((s) => s.gl);
   const pistes = useUiStore((s) => s.snapshot.pistes);
   const lifts = useUiStore((s) => s.snapshot.lifts);
+  const snowConditionPct = useUiStore((s) => s.snapshot.snowConditionPct);
   const selectedEntity = useUiStore((s) => s.selectedEntity);
   const hoveredEraseEntity = useUiStore((s) => s.hoveredEraseEntity);
 
-  const corduroyTex = useMemo(() => createCorduroyTexture(), []);
+  const corduroyTex = useMemo(
+    () =>
+      createCorduroySnowTextures({
+        maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
+      }),
+    [gl],
+  );
   const barrierTex = useMemo(() => createBarrierTexture(), []);
 
   const jalonShaftRef = useRef<THREE.InstancedMesh>(null);
@@ -441,6 +551,7 @@ export function PistesAndLifts() {
 
   useEffect(() => {
     return () => {
+      corduroyTex.dispose();
       barrierGeo.dispose();
       barrierTex.dispose();
       pylonRes.dispose();
@@ -450,6 +561,7 @@ export function PistesAndLifts() {
       gondolaExpressRes.dispose();
     };
   }, [
+    corduroyTex,
     barrierGeo,
     barrierTex,
     pylonRes,
@@ -469,11 +581,19 @@ export function PistesAndLifts() {
     });
   }, [lifts]);
 
-  // Mutable animation phases strictly outside React state.
+  // Mutable animation & culling buffers strictly outside React state.
   const liftPhasesRef = useRef<Map<string, number>>(new Map());
   const dummyRef = useRef(new THREE.Object3D());
+  const jalonRecordsRef = useRef<JalonRecord[]>([]);
+  const barrierRecordsRef = useRef<BarrierRecord[]>([]);
+  const sheaveRecordsRef = useRef<SheaveRecord[]>([]);
+  const pisteDetailDirtyRef = useRef(true);
+  const sheaveDirtyRef = useRef(true);
+  const lastDetailCamRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
+  const tmpMatRef = useRef(new THREE.Matrix4());
+  const tmpColRef = useRef(new THREE.Color());
 
-  // Update jalon poles and closed-run barriers only when pistes change.
+  // Precompute jalon poles and closed-run barriers when pistes change.
   useEffect(() => {
     const shaftMesh = jalonShaftRef.current;
     const capMesh = jalonCapRef.current;
@@ -482,8 +602,8 @@ export function PistesAndLifts() {
 
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
-    let jalonCount = 0;
-    let barrierCount = 0;
+    const jalonRecords: JalonRecord[] = [];
+    const barrierRecords: BarrierRecord[] = [];
 
     for (let pi = 0; pi < pistes.length; pi++) {
       const piste = pistes[pi];
@@ -496,7 +616,11 @@ export function PistesAndLifts() {
       let accDist = 0;
       let nextJalonDist = 14;
 
-      for (let i = 1; i < samples.length && jalonCount < MAX_JALONS - 2; i++) {
+      for (
+        let i = 1;
+        i < samples.length && jalonRecords.length < MAX_JALONS - 2;
+        i++
+      ) {
         const prev = samples[i - 1];
         const curr = samples[i];
         const seg = Math.hypot(curr.x - prev.x, curr.z - prev.z);
@@ -513,7 +637,7 @@ export function PistesAndLifts() {
           const rz = tx;
 
           for (const side of [-1, 1]) {
-            if (jalonCount >= MAX_JALONS) break;
+            if (jalonRecords.length >= MAX_JALONS) break;
             const jx = curr.x + rx * (side * halfOffset);
             const jz = curr.z + rz * (side * halfOffset);
             const jy = getHeight(jx, jz);
@@ -522,15 +646,26 @@ export function PistesAndLifts() {
             dummy.rotation.set(0, 0, side * 0.04);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
-            shaftMesh.setMatrixAt(jalonCount, dummy.matrix);
+            const shaftMatrix = new Float32Array(16);
+            dummy.matrix.toArray(shaftMatrix);
 
             dummy.position.set(jx, jy + 2.22, jz);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
-            capMesh.setMatrixAt(jalonCount, dummy.matrix);
-            capMesh.setColorAt(jalonCount, col);
-            jalonCount++;
+            const capMatrix = new Float32Array(16);
+            dummy.matrix.toArray(capMatrix);
+
+            jalonRecords.push({
+              x: jx,
+              y: jy,
+              z: jz,
+              shaftMatrix,
+              capMatrix,
+              r: col.r,
+              g: col.g,
+              b: col.b,
+            });
           }
         }
       }
@@ -550,7 +685,11 @@ export function PistesAndLifts() {
           const yaw = Math.atan2(tx / len, tz / len);
           const countAcross = Math.max(2, Math.round(piste.width / 4.8));
 
-          for (let b = 0; b < countAcross && barrierCount < MAX_BARRIERS; b++) {
+          for (
+            let b = 0;
+            b < countAcross && barrierRecords.length < MAX_BARRIERS;
+            b++
+          ) {
             const frac = countAcross === 1 ? 0 : b / (countAcross - 1) - 0.5;
             const bx = p.x + rx * (frac * (piste.width - 3.6));
             const bz = p.z + rz * (frac * (piste.width - 3.6));
@@ -559,23 +698,27 @@ export function PistesAndLifts() {
             dummy.rotation.set(0, yaw, 0);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
-            barrierMesh.setMatrixAt(barrierCount, dummy.matrix);
-            barrierCount++;
+            const matrix = new Float32Array(16);
+            dummy.matrix.toArray(matrix);
+            barrierRecords.push({ x: bx, y: by, z: bz, matrix });
           }
         }
       }
     }
 
-    shaftMesh.count = jalonCount;
-    capMesh.count = jalonCount;
-    barrierMesh.count = barrierCount;
-    shaftMesh.instanceMatrix.needsUpdate = true;
-    capMesh.instanceMatrix.needsUpdate = true;
+    jalonRecordsRef.current = jalonRecords;
+    barrierRecordsRef.current = barrierRecords;
+    pisteDetailDirtyRef.current = true;
+
+    capMesh.setColorAt(0, col.set('#ffffff'));
     if (capMesh.instanceColor) capMesh.instanceColor.needsUpdate = true;
-    barrierMesh.instanceMatrix.needsUpdate = true;
+
+    shaftMesh.count = 0;
+    capMesh.count = 0;
+    barrierMesh.count = 0;
   }, [pistes]);
 
-  // Update intermediate steel lift pylons only when lifts change.
+  // Update intermediate steel lift pylons at full range and precompute sheaves when lifts change.
   useEffect(() => {
     const footingMesh = pylonFootingRef.current;
     const mastMesh = pylonMastRef.current;
@@ -585,7 +728,7 @@ export function PistesAndLifts() {
 
     const dummy = new THREE.Object3D();
     let count = 0;
-    let sheaveCount = 0;
+    const sheaveRecords: SheaveRecord[] = [];
 
     for (let li = 0; li < lifts.length; li++) {
       const lift = lifts[li];
@@ -623,26 +766,28 @@ export function PistesAndLifts() {
         armMesh.setMatrixAt(count, dummy.matrix);
 
         // Two 6-wheel sheave battery clusters per pylon at +/- halfGauge
-        if (sheaveCount + 2 <= MAX_PYLONS * 2) {
-          dummy.position.set(
-            p.x + rx * halfGauge,
-            p.y + p.height,
-            p.z + rz * halfGauge,
-          );
+        if (sheaveRecords.length + 2 <= MAX_PYLONS * 2) {
+          const sx1 = p.x + rx * halfGauge;
+          const sy1 = p.y + p.height;
+          const sz1 = p.z + rz * halfGauge;
+          dummy.position.set(sx1, sy1, sz1);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          sheaveMesh.setMatrixAt(sheaveCount++, dummy.matrix);
+          const mat1 = new Float32Array(16);
+          dummy.matrix.toArray(mat1);
+          sheaveRecords.push({ x: sx1, y: sy1, z: sz1, matrix: mat1 });
 
-          dummy.position.set(
-            p.x - rx * halfGauge,
-            p.y + p.height,
-            p.z - rz * halfGauge,
-          );
+          const sx2 = p.x - rx * halfGauge;
+          const sy2 = p.y + p.height;
+          const sz2 = p.z - rz * halfGauge;
+          dummy.position.set(sx2, sy2, sz2);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          sheaveMesh.setMatrixAt(sheaveCount++, dummy.matrix);
+          const mat2 = new Float32Array(16);
+          dummy.matrix.toArray(mat2);
+          sheaveRecords.push({ x: sx2, y: sy2, z: sz2, matrix: mat2 });
         }
 
         count++;
@@ -652,15 +797,95 @@ export function PistesAndLifts() {
     footingMesh.count = count;
     mastMesh.count = count;
     armMesh.count = count;
-    sheaveMesh.count = sheaveCount;
     footingMesh.instanceMatrix.needsUpdate = true;
     mastMesh.instanceMatrix.needsUpdate = true;
     armMesh.instanceMatrix.needsUpdate = true;
-    sheaveMesh.instanceMatrix.needsUpdate = true;
+
+    sheaveRecordsRef.current = sheaveRecords;
+    sheaveDirtyRef.current = true;
+    sheaveMesh.count = 0;
   }, [lifts, pylonRes]);
 
-  // Animate all 4 carrier types strictly inside useFrame (zero setState).
-  useFrame((_, rawDelta) => {
+  // Animate carriers and compact micro-details strictly inside useFrame (zero setState, zero allocations).
+  useFrame(({ camera }, rawDelta) => {
+    const camX = camera.position.x;
+    const camY = camera.position.y;
+    const camZ = camera.position.z;
+
+    if (
+      pisteDetailDirtyRef.current ||
+      sheaveDirtyRef.current ||
+      camera.position.distanceToSquared(lastDetailCamRef.current) > CAM_MOVE_SQ
+    ) {
+      const mat = tmpMatRef.current;
+      const col = tmpColRef.current;
+
+      const shaftMesh = jalonShaftRef.current;
+      const capMesh = jalonCapRef.current;
+      const barrierMesh = barrierRef.current;
+      if (shaftMesh && capMesh && barrierMesh) {
+        const jalons = jalonRecordsRef.current;
+        let visJalons = 0;
+        for (let i = 0; i < jalons.length && visJalons < MAX_JALONS; i++) {
+          const j = jalons[i];
+          const dx = j.x - camX;
+          const dy = j.y - camY;
+          const dz = j.z - camZ;
+          if (dx * dx + dy * dy + dz * dz < JALON_CULL_SQ) {
+            mat.fromArray(j.shaftMatrix);
+            shaftMesh.setMatrixAt(visJalons, mat);
+            mat.fromArray(j.capMatrix);
+            capMesh.setMatrixAt(visJalons, mat);
+            col.setRGB(j.r, j.g, j.b);
+            capMesh.setColorAt(visJalons, col);
+            visJalons++;
+          }
+        }
+        shaftMesh.count = visJalons;
+        capMesh.count = visJalons;
+        shaftMesh.instanceMatrix.needsUpdate = true;
+        capMesh.instanceMatrix.needsUpdate = true;
+        if (capMesh.instanceColor) capMesh.instanceColor.needsUpdate = true;
+
+        const barriers = barrierRecordsRef.current;
+        let visBarriers = 0;
+        for (let i = 0; i < barriers.length && visBarriers < MAX_BARRIERS; i++) {
+          const b = barriers[i];
+          const dx = b.x - camX;
+          const dy = b.y - camY;
+          const dz = b.z - camZ;
+          if (dx * dx + dy * dy + dz * dz < BARRIER_CULL_SQ) {
+            mat.fromArray(b.matrix);
+            barrierMesh.setMatrixAt(visBarriers++, mat);
+          }
+        }
+        barrierMesh.count = visBarriers;
+        barrierMesh.instanceMatrix.needsUpdate = true;
+        pisteDetailDirtyRef.current = false;
+      }
+
+      const sheaveMesh = pylonSheaveRef.current;
+      if (sheaveMesh) {
+        const sheaves = sheaveRecordsRef.current;
+        let visSheaves = 0;
+        for (let i = 0; i < sheaves.length && visSheaves < MAX_PYLONS * 2; i++) {
+          const s = sheaves[i];
+          const dx = s.x - camX;
+          const dy = s.y - camY;
+          const dz = s.z - camZ;
+          if (dx * dx + dy * dy + dz * dz < SHEAVE_CULL_SQ) {
+            mat.fromArray(s.matrix);
+            sheaveMesh.setMatrixAt(visSheaves++, mat);
+          }
+        }
+        sheaveMesh.count = visSheaves;
+        sheaveMesh.instanceMatrix.needsUpdate = true;
+        sheaveDirtyRef.current = false;
+      }
+
+      lastDetailCamRef.current.copy(camera.position);
+    }
+
     const chairFixedMesh = chairFixedRef.current;
     const chairDetachMesh = chairDetachRef.current;
     const gondolaBodyMesh = gondolaBodyRef.current;
@@ -686,7 +911,9 @@ export function PistesAndLifts() {
     let fixedCount = 0;
     let detachCount = 0;
     let gondolaCount = 0;
+    let gondolaGlassCount = 0;
     let expressCount = 0;
+    let expressGlassCount = 0;
 
     for (let li = 0; li < liftRuntimeMeta.length; li++) {
       const meta = liftRuntimeMeta[li];
@@ -720,16 +947,33 @@ export function PistesAndLifts() {
             break;
           case 'gondola':
             if (gondolaCount < MAX_CABINS) {
-              gondolaBodyMesh.setMatrixAt(gondolaCount, dummy.matrix);
-              gondolaGlassMesh.setMatrixAt(gondolaCount, dummy.matrix);
-              gondolaCount++;
+              gondolaBodyMesh.setMatrixAt(gondolaCount++, dummy.matrix);
+              const dx = sample.x - camX;
+              const dy = sample.y - camY;
+              const dz = sample.z - camZ;
+              if (
+                gondolaGlassCount < MAX_CABINS &&
+                dx * dx + dy * dy + dz * dz < DETAIL_CULL_SQ
+              ) {
+                gondolaGlassMesh.setMatrixAt(gondolaGlassCount++, dummy.matrix);
+              }
             }
             break;
           case 'gondola_express':
             if (expressCount < MAX_CABINS) {
-              gondolaExpressBodyMesh.setMatrixAt(expressCount, dummy.matrix);
-              gondolaExpressGlassMesh.setMatrixAt(expressCount, dummy.matrix);
-              expressCount++;
+              gondolaExpressBodyMesh.setMatrixAt(expressCount++, dummy.matrix);
+              const dx = sample.x - camX;
+              const dy = sample.y - camY;
+              const dz = sample.z - camZ;
+              if (
+                expressGlassCount < MAX_CABINS &&
+                dx * dx + dy * dy + dz * dz < DETAIL_CULL_SQ
+              ) {
+                gondolaExpressGlassMesh.setMatrixAt(
+                  expressGlassCount++,
+                  dummy.matrix,
+                );
+              }
             }
             break;
         }
@@ -739,9 +983,9 @@ export function PistesAndLifts() {
     chairFixedMesh.count = fixedCount;
     chairDetachMesh.count = detachCount;
     gondolaBodyMesh.count = gondolaCount;
-    gondolaGlassMesh.count = gondolaCount;
+    gondolaGlassMesh.count = gondolaGlassCount;
     gondolaExpressBodyMesh.count = expressCount;
-    gondolaExpressGlassMesh.count = expressCount;
+    gondolaExpressGlassMesh.count = expressGlassCount;
 
     chairFixedMesh.instanceMatrix.needsUpdate = true;
     chairDetachMesh.instanceMatrix.needsUpdate = true;
@@ -759,6 +1003,7 @@ export function PistesAndLifts() {
           key={piste.id}
           piste={piste}
           corduroyTex={corduroyTex}
+          resortSnowConditionPct={snowConditionPct}
           isSelected={isEntityMatch(selectedEntity, 'piste', piste.id)}
           isEraseHover={isEntityMatch(hoveredEraseEntity, 'piste', piste.id)}
         />

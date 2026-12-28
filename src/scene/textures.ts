@@ -8,6 +8,7 @@ import {
   getTerrainSeed,
   isInVillageZone,
 } from '../sim/terrain';
+import { generateOffPisteSnowTile } from './textures/snowTextures';
 
 export interface TerrainGridData {
   resolution: number;
@@ -95,39 +96,7 @@ function tileFbm(u: number, v: number, basePeriod: number, octaves: number, seed
 }
 
 function createSnowTile(seed: number): MaterialTile {
-  const count = TILE_SIZE * TILE_SIZE;
-  const r = new Uint8Array(count);
-  const g = new Uint8Array(count);
-  const b = new Uint8Array(count);
-  const bump = new Uint8Array(count);
-  const rough = new Uint8Array(count);
-
-  for (let y = 0; y < TILE_SIZE; y++) {
-    const v = y / TILE_SIZE;
-    for (let x = 0; x < TILE_SIZE; x++) {
-      const u = x / TILE_SIZE;
-      const idx = y * TILE_SIZE + x;
-
-      // Subtle wind-drift ripples aligned diagonally across snowfields.
-      const drift = tileFbm(u + v * 0.45, v * 0.65, 4, 4, seed + 11);
-      const fine = tileFbm(u, v, 16, 3, seed + 71);
-      const sparkle = hash2D(x, y, seed + 211);
-
-      const shade = 0.9 + drift * 0.08 + fine * 0.04;
-      const glint = sparkle > 0.985 ? 0.05 : 0;
-
-      r[idx] = clamp(Math.round((230 * shade + 18 * glint)), 0, 255);
-      g[idx] = clamp(Math.round((239 * shade + 16 * glint)), 0, 255);
-      b[idx] = clamp(Math.round((249 * shade + 10 * glint)), 0, 255);
-
-      bump[idx] = clamp(Math.round(118 + (drift - 0.5) * 90 + (fine - 0.5) * 34), 0, 255);
-      // Frost sparkle lowers roughness on isolated micro-facets.
-      const rVal = sparkle > 0.975 ? 0.34 : 0.46 + (1 - drift) * 0.24 + (fine - 0.5) * 0.1;
-      rough[idx] = clamp(Math.round(rVal * 255), 85, 225);
-    }
-  }
-
-  return { size: TILE_SIZE, r, g, b, bump, rough };
+  return generateOffPisteSnowTile(TILE_SIZE, seed);
 }
 
 function createGraniteTile(seed: number): MaterialTile {

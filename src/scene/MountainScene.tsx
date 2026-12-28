@@ -9,6 +9,7 @@ import {
   VILLAGE_HALF_D,
   VILLAGE_HALF_W,
   getHeight,
+  getTerrainSeed,
 } from '../sim/terrain';
 import { useUiStore } from '../store/uiStore';
 import { AgentsLayer } from './AgentsLayer';
@@ -23,6 +24,7 @@ import {
   sampleTerrainGrid,
   type TerrainGridData,
 } from './textures';
+import { createOffPisteSnowTextures } from './textures/snowTextures';
 
 const TERRAIN_SEGMENTS = 256;
 const WEAR_OVERLAY_SEGMENTS = 192;
@@ -361,9 +363,19 @@ function PerfMonitor() {
 }
 
 function TerrainWorld() {
+  const gl = useThree((s) => s.gl);
   const grid = useMemo(() => sampleTerrainGrid(TERRAIN_SEGMENTS), []);
   const terrainGeo = useMemo(() => buildTerrainGeometry(grid), [grid]);
   const terrainTex = useMemo(() => buildTerrainTextures(grid), [grid]);
+  const offPisteSnow = useMemo(
+    () =>
+      createOffPisteSnowTextures({
+        seed: getTerrainSeed(),
+        maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
+        repeat: 36,
+      }),
+    [gl],
+  );
   const wearGeo = useMemo(() => buildWearOverlayGeometry(WEAR_OVERLAY_SEGMENTS), []);
   const wearTex = useMemo(() => createSnowWearTexture(), []);
   const skirtGeo = useMemo(() => buildHorizonSkirtGeometry(), []);
@@ -372,11 +384,12 @@ function TerrainWorld() {
     return () => {
       terrainGeo.dispose();
       terrainTex.dispose();
+      offPisteSnow.dispose();
       wearGeo.dispose();
       wearTex.dispose();
       skirtGeo.dispose();
     };
-  }, [terrainGeo, terrainTex, wearGeo, wearTex, skirtGeo]);
+  }, [terrainGeo, terrainTex, offPisteSnow, wearGeo, wearTex, skirtGeo]);
 
   return (
     <group name="alpine-world">
@@ -388,9 +401,9 @@ function TerrainWorld() {
       >
         <meshStandardMaterial
           map={terrainTex.map}
-          bumpMap={terrainTex.bumpMap}
-          bumpScale={2.0}
-          roughnessMap={terrainTex.roughnessMap}
+          bumpMap={offPisteSnow.bumpMap}
+          bumpScale={1.35}
+          roughnessMap={offPisteSnow.roughnessMap}
           roughness={1.0}
           metalness={0.02}
           vertexColors

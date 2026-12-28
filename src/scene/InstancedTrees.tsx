@@ -1,3 +1,4 @@
+import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { buildResortClearancePredicate } from '../sim/grading';
@@ -16,6 +17,10 @@ import {
 import { useUiStore } from '../store/uiStore';
 import type { ClearancePredicate } from '../types';
 import { createFirTreeResources } from './assets/buildFirTree';
+import {
+  createFarFirLodResources,
+  createMidFirLodResources,
+} from './firLod';
 
 export interface InstancedTreesProps {
   clearancePredicate?: ClearancePredicate;
@@ -37,6 +42,11 @@ interface TreePlacement {
 
 const MAX_TREES = 5200;
 const MIN_SPACING = 6.2;
+
+const NEAR_LOD_SQ = 180 * 180;
+const MID_LOD_SQ = 450 * 450;
+const FAR_CULL_SQ = 2100 * 2100;
+const CAM_MOVE_SQ = 15 * 15;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -223,26 +233,33 @@ export function InstancedTrees({
   const seed = useUiStore((s) => s.snapshot.seed);
   const trunkMeshRef = useRef<THREE.InstancedMesh>(null);
   const foliageMeshRef = useRef<THREE.InstancedMesh>(null);
+  const midMeshRef = useRef<THREE.InstancedMesh>(null);
+  const farMeshRef = useRef<THREE.InstancedMesh>(null);
 
   const { predicate, version } = useTreeClearancePredicate(clearancePredicate);
 
   const fir = useMemo(() => createFirTreeResources(), []);
+  const midLod = useMemo(() => createMidFirLodResources(), []);
+  const farLod = useMemo(() => createFarFirLodResources(), []);
 
   useEffect(() => {
     return () => {
       fir.dispose();
+      midLod.dispose();
+      farLod.dispose();
     };
-  }, [fir]);
+  }, [fir, midLod, farLod]);
 
   const placements = useMemo(() => {
     const activeSeed = seed || getTerrainSeed();
     return generateTreePlacements(activeSeed, targetCount);
   }, [seed, targetCount]);
 
-  // Precompute instance matrices once so clearance updates stay instantaneous.
-  const baseMatrices = useMemo(() => {
+  // Precompute instance matrices & per-tree color jitter once.
+  const { baseMatrices, baseColors } = useMemo(() => {
     const count = placements.length;
     const mats = new Float32Array(count * 16);
+    const cols = new Float32Array(count * 3);
     const dummy = new THREE.Object3D();
 
     for (let i = 0; i < count; i++) {
@@ -252,69 +269,132 @@ export function InstancedTrees({
       dummy.scale.set(p.widthScale, p.heightScale, p.widthScale);
       dummy.updateMatrix();
       dummy.matrix.toArray(mats, i * 16);
+
+      cols[i * 3] = clamp(p.shade - p.hueShift * 0.4, 0.78, 1.12);
+      cols[i * 3 + 1] = clamp(p.shade + p.hueShift * 0.5, 0.8, 1.14);
+      cols[i * 3 + 2] = clamp(p.shade + p.hueShift * 0.8, 0.8, 1.14);
     }
 
-    return mats;
+    return { baseMatrices: mats, baseColors: cols };
   }, [placements]);
 
-  // Populate initial transforms and subtle per-instance brightness/hue jitter on foliage only.
+  const clearedMaskRef = useRef<Uint8Array>(new Uint8Array(0));
+  const dirtyRef = useRef(true);
+  const lastCamPosRef = useRef(new THREE.Vector3(Infinity, Infinity, Infinity));
+  const tmpMatRef = useRef(new THREE.Matrix4());
+  const tmpColRef = useRef(new THREE.Color());
+
+  // Initialize counts to 0 & allocate instanceColor buffers on mount/placement change.
   useEffect(() => {
     const trunkMesh = trunkMeshRef.current;
     const foliageMesh = foliageMeshRef.current;
-    if (!trunkMesh || !foliageMesh) return;
+    const midMesh = midMeshRef.current;
+    const farMesh = farMeshRef.current;
+    if (!trunkMesh || !foliageMesh || !midMesh || !farMesh) return;
 
-    const mat = new THREE.Matrix4();
-    const color = new THREE.Color();
-    const count = placements.length;
-
-    for (let i = 0; i < count; i++) {
-      const p = placements[i];
-      mat.fromArray(baseMatrices, i * 16);
-      trunkMesh.setMatrixAt(i, mat);
-      foliageMesh.setMatrixAt(i, mat);
-      color.setRGB(
-        clamp(p.shade - p.hueShift * 0.4, 0.78, 1.12),
-        clamp(p.shade + p.hueShift * 0.5, 0.8, 1.14),
-        clamp(p.shade + p.hueShift * 0.8, 0.8, 1.14),
-      );
-      foliageMesh.setColorAt(i, color);
+    const white = tmpColRef.current.setRGB(1, 1, 1);
+    if (placements.length > 0) {
+      if (!foliageMesh.instanceColor) foliageMesh.setColorAt(0, white);
+      if (!midMesh.instanceColor) midMesh.setColorAt(0, white);
+      if (!farMesh.instanceColor) farMesh.setColorAt(0, white);
     }
 
-    trunkMesh.instanceMatrix.needsUpdate = true;
-    foliageMesh.instanceMatrix.needsUpdate = true;
-    if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
-  }, [placements, baseMatrices]);
+    trunkMesh.count = 0;
+    foliageMesh.count = 0;
+    midMesh.count = 0;
+    farMesh.count = 0;
+    dirtyRef.current = true;
+  }, [placements]);
 
-  // Apply clearance predicate updates cleanly outside useFrame to both trunk and foliage.
+  // Update cleared mask outside useFrame whenever placements or clearance change.
   useEffect(() => {
-    const trunkMesh = trunkMeshRef.current;
-    const foliageMesh = foliageMeshRef.current;
-    if (!trunkMesh || !foliageMesh) return;
-
-    const mat = new THREE.Matrix4();
-    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
     const count = placements.length;
-    let changed = false;
-
+    if (clearedMaskRef.current.length !== count) {
+      clearedMaskRef.current = new Uint8Array(count);
+    }
+    const mask = clearedMaskRef.current;
     for (let i = 0; i < count; i++) {
       const p = placements[i];
-      if (predicate(p.x, p.z)) {
-        trunkMesh.setMatrixAt(i, zeroMat);
-        foliageMesh.setMatrixAt(i, zeroMat);
-        changed = true;
-      } else if (version > 0 || clearancePredicate) {
-        mat.fromArray(baseMatrices, i * 16);
-        trunkMesh.setMatrixAt(i, mat);
-        foliageMesh.setMatrixAt(i, mat);
-        changed = true;
+      mask[i] = predicate(p.x, p.z) ? 1 : 0;
+    }
+    dirtyRef.current = true;
+  }, [placements, predicate, version, clearancePredicate]);
+
+  useFrame(({ camera }) => {
+    if (
+      !dirtyRef.current &&
+      camera.position.distanceToSquared(lastCamPosRef.current) <= CAM_MOVE_SQ
+    ) {
+      return;
+    }
+
+    const trunkMesh = trunkMeshRef.current;
+    const foliageMesh = foliageMeshRef.current;
+    const midMesh = midMeshRef.current;
+    const farMesh = farMeshRef.current;
+    if (!trunkMesh || !foliageMesh || !midMesh || !farMesh) return;
+
+    lastCamPosRef.current.copy(camera.position);
+    dirtyRef.current = false;
+
+    const camX = camera.position.x;
+    const camY = camera.position.y;
+    const camZ = camera.position.z;
+    const clearedMask = clearedMaskRef.current;
+    const mat = tmpMatRef.current;
+    const col = tmpColRef.current;
+
+    let nearCount = 0;
+    let midCount = 0;
+    let farCount = 0;
+
+    for (let i = 0; i < placements.length; i++) {
+      if (clearedMask[i] === 1) continue;
+      const p = placements[i];
+      const dx = p.x - camX;
+      const dy = p.y - camY;
+      const dz = p.z - camZ;
+      const d2 = dx * dx + dy * dy + dz * dz;
+
+      if (d2 >= FAR_CULL_SQ) continue;
+
+      mat.fromArray(baseMatrices, i * 16);
+      col.setRGB(
+        baseColors[i * 3],
+        baseColors[i * 3 + 1],
+        baseColors[i * 3 + 2],
+      );
+
+      if (d2 < NEAR_LOD_SQ) {
+        trunkMesh.setMatrixAt(nearCount, mat);
+        foliageMesh.setMatrixAt(nearCount, mat);
+        foliageMesh.setColorAt(nearCount, col);
+        nearCount++;
+      } else if (d2 < MID_LOD_SQ) {
+        midMesh.setMatrixAt(midCount, mat);
+        midMesh.setColorAt(midCount, col);
+        midCount++;
+      } else {
+        farMesh.setMatrixAt(farCount, mat);
+        farMesh.setColorAt(farCount, col);
+        farCount++;
       }
     }
 
-    if (changed) {
-      trunkMesh.instanceMatrix.needsUpdate = true;
-      foliageMesh.instanceMatrix.needsUpdate = true;
-    }
-  }, [placements, baseMatrices, predicate, version, clearancePredicate]);
+    trunkMesh.count = nearCount;
+    foliageMesh.count = nearCount;
+    midMesh.count = midCount;
+    farMesh.count = farCount;
+
+    trunkMesh.instanceMatrix.needsUpdate = true;
+    foliageMesh.instanceMatrix.needsUpdate = true;
+    midMesh.instanceMatrix.needsUpdate = true;
+    farMesh.instanceMatrix.needsUpdate = true;
+
+    if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
+    if (midMesh.instanceColor) midMesh.instanceColor.needsUpdate = true;
+    if (farMesh.instanceColor) farMesh.instanceColor.needsUpdate = true;
+  });
 
   return (
     <group name="instanced-epiceas">
@@ -330,6 +410,20 @@ export function InstancedTrees({
         args={[fir.foliageGeometry, fir.foliageMaterial, placements.length]}
         castShadow
         receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={midMeshRef}
+        args={[midLod.geometry, midLod.material, placements.length]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={farMeshRef}
+        args={[farLod.geometry, farLod.material, placements.length]}
+        castShadow={false}
+        receiveShadow={false}
         frustumCulled={false}
       />
     </group>
