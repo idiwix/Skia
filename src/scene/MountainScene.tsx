@@ -11,6 +11,7 @@ import {
   getHeight,
 } from '../sim/terrain';
 import { useUiStore } from '../store/uiStore';
+import { AgentsLayer } from './AgentsLayer';
 import { BuildController } from './BuildController';
 import { InstancedTrees } from './InstancedTrees';
 import { PistesAndLifts } from './PistesAndLifts';
@@ -481,6 +482,7 @@ export function MountainScene() {
       <InstancedTrees />
       <PistesAndLifts />
       <VillageBuildings />
+      <AgentsLayer />
       <BuildController />
       <PerfMonitor />
     </Canvas>

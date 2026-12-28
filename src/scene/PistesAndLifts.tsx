@@ -13,7 +13,13 @@ import { GRADE_META } from '../sim/grading';
 import { getHeight } from '../sim/terrain';
 import { useUiStore } from '../store/uiStore';
 import type { Lift, Piste, SelectedEntity, Vec3 } from '../types';
-import { createChaletTextureSet, createCorduroyTexture } from './textures';
+import { createCorduroyTexture } from './textures';
+import {
+  type StationDimensions,
+  createLiftCarrierResources,
+  createLiftPylonResources,
+  createLiftStationResources,
+} from './assets/buildLiftAssets';
 
 const MAX_JALONS = 4096;
 const MAX_BARRIERS = 512;
@@ -99,38 +105,6 @@ export function buildPisteRibbonGeometry(
   return geo;
 }
 
-/** Merges multiple indexed/non-indexed BufferGeometries with optional vertex colors. */
-function mergeSimpleGeometries(
-  parts: { geo: THREE.BufferGeometry; color: string }[],
-): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const colors: number[] = [];
-  const col = new THREE.Color();
-
-  for (const part of parts) {
-    const g = part.geo.index ? part.geo.toNonIndexed() : part.geo;
-    if (!g.getAttribute('normal')) g.computeVertexNormals();
-    const pos = g.getAttribute('position');
-    const norm = g.getAttribute('normal');
-    col.set(part.color);
-
-    for (let i = 0; i < pos.count; i++) {
-      positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-      normals.push(norm.getX(i), norm.getY(i), norm.getZ(i));
-      colors.push(col.r, col.g, col.b);
-    }
-    if (g !== part.geo) g.dispose();
-    part.geo.dispose();
-  }
-
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  return merged;
-}
-
 /** Builds a thin 3D triangular-prism haul cable loop geometry along exact catenary spans. */
 function buildLiftCableGeometry(lift: Lift): THREE.BufferGeometry {
   const spec = LIFT_CATALOG[lift.type];
@@ -194,81 +168,6 @@ function buildLiftCableGeometry(lift: Lift): THREE.BufferGeometry {
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
-}
-
-/** Distinct open chairlift silhouette: grip, hanger arm, seat bench, backrest, safety bar. */
-function buildChairGeometry(): THREE.BufferGeometry {
-  const grip = new THREE.BoxGeometry(0.32, 0.24, 0.65);
-  grip.translate(0, 0, 0);
-
-  const hanger = new THREE.BoxGeometry(0.14, 2.35, 0.14);
-  hanger.translate(0, -1.18, -0.45);
-
-  const crossArm = new THREE.BoxGeometry(0.14, 0.14, 0.52);
-  crossArm.translate(0, -0.18, -0.22);
-
-  const bench = new THREE.BoxGeometry(2.35, 0.18, 0.68);
-  bench.translate(0, -2.35, -0.05);
-
-  const backrest = new THREE.BoxGeometry(2.35, 0.72, 0.16);
-  backrest.translate(0, -1.96, -0.36);
-
-  const safetyBar = new THREE.BoxGeometry(2.25, 0.08, 0.08);
-  safetyBar.translate(0, -1.85, 0.28);
-
-  const footrest = new THREE.BoxGeometry(2.0, 0.08, 0.18);
-  footrest.translate(0, -2.92, 0.24);
-
-  const postL = new THREE.BoxGeometry(0.08, 0.72, 0.08);
-  postL.translate(-1.05, -2.4, 0.28);
-  const postR = new THREE.BoxGeometry(0.08, 0.72, 0.08);
-  postR.translate(1.05, -2.4, 0.28);
-
-  return mergeSimpleGeometries([
-    { geo: grip, color: '#334155' },
-    { geo: crossArm, color: '#475569' },
-    { geo: hanger, color: '#64748b' },
-    { geo: bench, color: '#1e3a8a' },
-    { geo: backrest, color: '#2563eb' },
-    { geo: safetyBar, color: '#e2e8f0' },
-    { geo: footrest, color: '#94a3b8' },
-    { geo: postL, color: '#cbd5e1' },
-    { geo: postR, color: '#cbd5e1' },
-  ]);
-}
-
-/** Distinct enclosed gondola cabin silhouette: grip, hanger, rounded body, tinted glass band, trim. */
-function buildCabinGeometry(): THREE.BufferGeometry {
-  const grip = new THREE.BoxGeometry(0.38, 0.28, 0.85);
-  grip.translate(0, 0, 0);
-
-  const hanger = new THREE.BoxGeometry(0.18, 1.55, 0.2);
-  hanger.translate(0, -0.78, 0);
-
-  const roof = new THREE.CylinderGeometry(1.12, 1.24, 0.36, 8);
-  roof.scale(1.0, 1.0, 1.18);
-  roof.translate(0, -1.68, 0);
-
-  const glassBand = new THREE.CylinderGeometry(1.16, 1.22, 1.15, 8);
-  glassBand.scale(1.0, 1.0, 1.18);
-  glassBand.translate(0, -2.42, 0);
-
-  const lowerShell = new THREE.CylinderGeometry(1.22, 1.04, 0.88, 8);
-  lowerShell.scale(1.0, 1.0, 1.18);
-  lowerShell.translate(0, -3.42, 0);
-
-  const stripe = new THREE.CylinderGeometry(1.24, 1.24, 0.16, 8);
-  stripe.scale(1.0, 1.0, 1.19);
-  stripe.translate(0, -3.02, 0);
-
-  return mergeSimpleGeometries([
-    { geo: grip, color: '#334155' },
-    { geo: hanger, color: '#64748b' },
-    { geo: roof, color: '#f1f5f9' },
-    { geo: glassBand, color: '#1e293b' },
-    { geo: stripe, color: '#f8fafc' },
-    { geo: lowerShell, color: '#dc2626' },
-  ]);
 }
 
 function buildBarrierGeometry(): THREE.BufferGeometry {
@@ -398,21 +297,14 @@ interface LiftAssemblyProps {
   lift: Lift;
   isSelected: boolean;
   isEraseHover: boolean;
-  stoneMap: THREE.CanvasTexture;
-  timberMap: THREE.CanvasTexture;
-  slateMap: THREE.CanvasTexture;
 }
 
 function LiftStationAndCable({
   lift,
   isSelected,
   isEraseHover,
-  stoneMap,
-  timberMap,
-  slateMap,
 }: LiftAssemblyProps) {
   const spec = LIFT_CATALOG[lift.type];
-  const isCabin = spec.carrierKind === 'cabin';
 
   const cableGeo = useMemo(() => buildLiftCableGeometry(lift), [lift]);
 
@@ -420,23 +312,44 @@ function LiftStationAndCable({
     return () => cableGeo.dispose();
   }, [cableGeo]);
 
+  const dims = useMemo<StationDimensions>(
+    () => ({
+      width: spec.stationWidthM,
+      length: spec.stationLengthM,
+      cableHeight: spec.cableHeightM,
+      trackGauge: spec.trackGaugeM,
+      accentColor: spec.accentColor,
+    }),
+    [spec],
+  );
+
+  const baseStationRes = useMemo(
+    () => createLiftStationResources(lift.type, dims, false),
+    [lift.type, dims],
+  );
+  const topStationRes = useMemo(
+    () => createLiftStationResources(lift.type, dims, true),
+    [lift.type, dims],
+  );
+
+  useEffect(() => {
+    return () => {
+      baseStationRes.dispose();
+      topStationRes.dispose();
+    };
+  }, [baseStationRes, topStationRes]);
+
   const yaw = Math.atan2(
     lift.topPos.x - lift.basePos.x,
     lift.topPos.z - lift.basePos.z,
   );
-  const accent = isEraseHover
-    ? '#ef4444'
-    : isSelected
-      ? '#38bdf8'
-      : spec.accentColor;
 
   const renderStation = (pos: Vec3, isTop: boolean) => {
+    const res = isTop ? topStationRes : baseStationRes;
     const w = spec.stationWidthM;
     const l = spec.stationLengthM;
-    const foundationH = 7.5;
-    const deckY = 0.2;
-    const canopyY = spec.cableHeightM + (isCabin ? 2.4 : 1.15);
-    const roofColor = isEraseHover ? '#991b1b' : '#334155';
+    const hasGlass = res.glassGeometry.attributes.position.count > 0;
+    const hasEmissive = res.emissiveGeometry.attributes.position.count > 0;
 
     return (
       <group
@@ -444,84 +357,17 @@ function LiftStationAndCable({
         rotation={[0, yaw + (isTop ? Math.PI : 0), 0]}
         userData={{ entityKind: 'lift', entityId: lift.id }}
       >
-        {/* Sunk concrete foundation skirt so stations never float on steep ridges */}
-        <mesh position={[0, deckY - foundationH * 0.5, 0]} castShadow receiveShadow>
-          <boxGeometry args={[w + 1.2, foundationH, l + 1.2]} />
-          <meshStandardMaterial map={stoneMap} roughness={0.92} color="#cbd5e1" />
-        </mesh>
-
-        {/* Boarding platform */}
-        <mesh position={[0, deckY + 0.15, 0]} receiveShadow>
-          <boxGeometry args={[w + 0.6, 0.3, l + 0.6]} />
-          <meshStandardMaterial color="#475569" roughness={0.82} />
-        </mesh>
-
-        {/* Timber operator hut / portal cabin */}
-        {!isTop && (
-          <group position={[-w * 0.36 - 1.2, deckY + 1.75, -l * 0.12]}>
-            <mesh castShadow receiveShadow>
-              <boxGeometry args={[3.1, 3.2, 4.4]} />
-              <meshStandardMaterial map={timberMap} roughness={0.85} />
-            </mesh>
-            <mesh position={[0, 1.85, 0]} castShadow>
-              <boxGeometry args={[3.6, 0.5, 5.0]} />
-              <meshStandardMaterial map={slateMap} roughness={0.82} color={roofColor} />
-            </mesh>
-            <mesh position={[1.56, 0.3, 0]}>
-              <planeGeometry args={[2.6, 1.4]} />
-              <meshStandardMaterial
-                color="#fef3c7"
-                emissive="#fbbf24"
-                emissiveIntensity={0.8}
-                roughness={0.3}
-              />
-            </mesh>
-          </group>
+        <mesh
+          geometry={res.structureGeometry}
+          material={res.structureMaterial}
+          castShadow
+          receiveShadow
+        />
+        {hasGlass && (
+          <mesh geometry={res.glassGeometry} material={res.glassMaterial} />
         )}
-
-        {/* Two steel support columns holding the bullwheel drive head */}
-        <mesh position={[0, canopyY * 0.5, -l * 0.25]} castShadow>
-          <boxGeometry args={[1.15, canopyY, 1.15]} />
-          <meshStandardMaterial color="#475569" roughness={0.55} metalness={0.55} />
-        </mesh>
-        <mesh position={[0, canopyY * 0.5, l * 0.22]} castShadow>
-          <boxGeometry args={[0.85, canopyY, 0.85]} />
-          <meshStandardMaterial color="#475569" roughness={0.55} metalness={0.55} />
-        </mesh>
-
-        {/* Drive bullwheel disc */}
-        <mesh position={[0, spec.cableHeightM + 0.1, 0]}>
-          <cylinderGeometry args={[spec.trackGaugeM * 0.52, spec.trackGaugeM * 0.52, 0.45, 20]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.7} roughness={0.4} />
-        </mesh>
-
-        {/* Station roof: enclosed rounded terminal for gondolas, sleek canopy for chairlifts */}
-        <mesh position={[0, canopyY, 0]} castShadow receiveShadow>
-          <boxGeometry args={[w + (isCabin ? 0.6 : -0.6), isCabin ? 2.4 : 0.9, l + (isCabin ? 0.8 : -0.8)]} />
-          <meshStandardMaterial
-            color={accent}
-            roughness={0.42}
-            metalness={0.22}
-          />
-        </mesh>
-        {/* Snow-capped upper terminal trim */}
-        <mesh position={[0, canopyY + (isCabin ? 1.38 : 0.6), 0]} receiveShadow>
-          <boxGeometry args={[w + (isCabin ? 0.9 : -0.3), 0.35, l + (isCabin ? 1.1 : -0.5)]} />
-          <meshStandardMaterial color="#eef6ff" roughness={0.68} />
-        </mesh>
-
-        {/* Gondola side glass skirt */}
-        {isCabin && (
-          <mesh position={[0, spec.cableHeightM - 0.6, -l * 0.08]}>
-            <boxGeometry args={[w - 0.2, 4.2, l * 0.68]} />
-            <meshStandardMaterial
-              color="#0f172a"
-              transparent
-              opacity={0.48}
-              roughness={0.2}
-              metalness={0.5}
-            />
-          </mesh>
+        {hasEmissive && (
+          <mesh geometry={res.emissiveGeometry} material={res.emissiveMaterial} />
         )}
 
         {/* Selection / Erase highlight ring */}
@@ -565,44 +411,61 @@ export function PistesAndLifts() {
   const hoveredEraseEntity = useUiStore((s) => s.hoveredEraseEntity);
 
   const corduroyTex = useMemo(() => createCorduroyTexture(), []);
-  const chaletTextures = useMemo(() => createChaletTextureSet(), []);
   const barrierTex = useMemo(() => createBarrierTexture(), []);
 
   const jalonShaftRef = useRef<THREE.InstancedMesh>(null);
   const jalonCapRef = useRef<THREE.InstancedMesh>(null);
   const barrierRef = useRef<THREE.InstancedMesh>(null);
+
   const pylonFootingRef = useRef<THREE.InstancedMesh>(null);
   const pylonMastRef = useRef<THREE.InstancedMesh>(null);
   const pylonArmRef = useRef<THREE.InstancedMesh>(null);
-  const chairRef = useRef<THREE.InstancedMesh>(null);
-  const cabinRef = useRef<THREE.InstancedMesh>(null);
+  const pylonSheaveRef = useRef<THREE.InstancedMesh>(null);
 
-  const chairGeo = useMemo(() => buildChairGeometry(), []);
-  const cabinGeo = useMemo(() => buildCabinGeometry(), []);
+  const chairFixedRef = useRef<THREE.InstancedMesh>(null);
+  const chairDetachRef = useRef<THREE.InstancedMesh>(null);
+  const gondolaBodyRef = useRef<THREE.InstancedMesh>(null);
+  const gondolaGlassRef = useRef<THREE.InstancedMesh>(null);
+  const gondolaExpressBodyRef = useRef<THREE.InstancedMesh>(null);
+  const gondolaExpressGlassRef = useRef<THREE.InstancedMesh>(null);
+
   const barrierGeo = useMemo(() => buildBarrierGeometry(), []);
+  const pylonRes = useMemo(() => createLiftPylonResources(), []);
+  const chairFixedRes = useMemo(() => createLiftCarrierResources('chair_fixed'), []);
+  const chairDetachRes = useMemo(() => createLiftCarrierResources('chair_detach'), []);
+  const gondolaRes = useMemo(() => createLiftCarrierResources('gondola'), []);
+  const gondolaExpressRes = useMemo(
+    () => createLiftCarrierResources('gondola_express'),
+    [],
+  );
 
   useEffect(() => {
     return () => {
-      chairGeo.dispose();
-      cabinGeo.dispose();
       barrierGeo.dispose();
       barrierTex.dispose();
+      pylonRes.dispose();
+      chairFixedRes.dispose();
+      chairDetachRes.dispose();
+      gondolaRes.dispose();
+      gondolaExpressRes.dispose();
     };
-  }, [chairGeo, cabinGeo, barrierGeo, barrierTex]);
+  }, [
+    barrierGeo,
+    barrierTex,
+    pylonRes,
+    chairFixedRes,
+    chairDetachRes,
+    gondolaRes,
+    gondolaExpressRes,
+  ]);
 
   // Precompute tower nodes and loop lengths per lift outside useFrame.
   const liftRuntimeMeta = useMemo(() => {
     return lifts.map((lift) => {
-      const spec = LIFT_CATALOG[lift.type];
       const nodes: LiftTowerNode[] = getLiftTowerNodes(lift);
       const loopLength = getLiftLoopLength(lift);
-      const scaleFactor =
-        lift.type === 'chair_detach'
-          ? 1.18
-          : lift.type === 'gondola_express'
-            ? 1.15
-            : 1.0;
-      return { lift, spec, nodes, loopLength, scaleFactor };
+      const scaleFactor = 1.0;
+      return { lift, nodes, loopLength, scaleFactor };
     });
   }, [lifts]);
 
@@ -717,42 +580,70 @@ export function PistesAndLifts() {
     const footingMesh = pylonFootingRef.current;
     const mastMesh = pylonMastRef.current;
     const armMesh = pylonArmRef.current;
-    if (!footingMesh || !mastMesh || !armMesh) return;
+    const sheaveMesh = pylonSheaveRef.current;
+    if (!footingMesh || !mastMesh || !armMesh || !sheaveMesh) return;
 
     const dummy = new THREE.Object3D();
     let count = 0;
+    let sheaveCount = 0;
 
     for (let li = 0; li < lifts.length; li++) {
       const lift = lifts[li];
       const spec = LIFT_CATALOG[lift.type];
-      const yaw = Math.atan2(
-        lift.topPos.x - lift.basePos.x,
-        lift.topPos.z - lift.basePos.z,
-      );
+      const dx = lift.topPos.x - lift.basePos.x;
+      const dz = lift.topPos.z - lift.basePos.z;
+      const L = Math.hypot(dx, dz) || 1;
+      const rx = -dz / L;
+      const rz = dx / L;
+      const halfGauge = spec.trackGaugeM * 0.5;
+      const yaw = Math.atan2(dx, dz);
 
       for (let pi = 0; pi < lift.pylons.length && count < MAX_PYLONS; pi++) {
         const p = lift.pylons[pi];
 
-        // Concrete footing sunk into sloped terrain
-        dummy.position.set(p.x, p.y - 1.2, p.z);
+        // Concrete footing anchored at (p.x, p.y, p.z)
+        dummy.position.set(p.x, p.y, p.z);
         dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         footingMesh.setMatrixAt(count, dummy.matrix);
 
-        // Tapered steel mast
-        dummy.position.set(p.x, p.y + p.height * 0.5, p.z);
+        // Tapered octagonal galvanized mast scaled to p.height / mastRefHeight
+        dummy.position.set(p.x, p.y, p.z);
         dummy.rotation.set(0, yaw, 0);
-        dummy.scale.set(1, p.height, 1);
+        dummy.scale.set(1, p.height / pylonRes.mastRefHeight, 1);
         dummy.updateMatrix();
         mastMesh.setMatrixAt(count, dummy.matrix);
 
-        // Sheave cross-arm perpendicular to haul cable
-        dummy.position.set(p.x, p.y + p.height + 0.15, p.z);
+        // Unit-width cross-arm & catwalk scaled to trackGaugeM + 1.2
+        dummy.position.set(p.x, p.y + p.height, p.z);
         dummy.rotation.set(0, yaw, 0);
-        dummy.scale.set(spec.trackGaugeM + 1.4, 1, 1);
+        dummy.scale.set(spec.trackGaugeM + 1.2, 1, 1);
         dummy.updateMatrix();
         armMesh.setMatrixAt(count, dummy.matrix);
+
+        // Two 6-wheel sheave battery clusters per pylon at +/- halfGauge
+        if (sheaveCount + 2 <= MAX_PYLONS * 2) {
+          dummy.position.set(
+            p.x + rx * halfGauge,
+            p.y + p.height,
+            p.z + rz * halfGauge,
+          );
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          sheaveMesh.setMatrixAt(sheaveCount++, dummy.matrix);
+
+          dummy.position.set(
+            p.x - rx * halfGauge,
+            p.y + p.height,
+            p.z - rz * halfGauge,
+          );
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          sheaveMesh.setMatrixAt(sheaveCount++, dummy.matrix);
+        }
 
         count++;
       }
@@ -761,28 +652,45 @@ export function PistesAndLifts() {
     footingMesh.count = count;
     mastMesh.count = count;
     armMesh.count = count;
+    sheaveMesh.count = sheaveCount;
     footingMesh.instanceMatrix.needsUpdate = true;
     mastMesh.instanceMatrix.needsUpdate = true;
     armMesh.instanceMatrix.needsUpdate = true;
-  }, [lifts]);
+    sheaveMesh.instanceMatrix.needsUpdate = true;
+  }, [lifts, pylonRes]);
 
-  // Animate open chairs and enclosed gondola cabins strictly inside useFrame (zero setState).
+  // Animate all 4 carrier types strictly inside useFrame (zero setState).
   useFrame((_, rawDelta) => {
-    const chairMesh = chairRef.current;
-    const cabinMesh = cabinRef.current;
-    if (!chairMesh || !cabinMesh) return;
+    const chairFixedMesh = chairFixedRef.current;
+    const chairDetachMesh = chairDetachRef.current;
+    const gondolaBodyMesh = gondolaBodyRef.current;
+    const gondolaGlassMesh = gondolaGlassRef.current;
+    const gondolaExpressBodyMesh = gondolaExpressBodyRef.current;
+    const gondolaExpressGlassMesh = gondolaExpressGlassRef.current;
+    if (
+      !chairFixedMesh ||
+      !chairDetachMesh ||
+      !gondolaBodyMesh ||
+      !gondolaGlassMesh ||
+      !gondolaExpressBodyMesh ||
+      !gondolaExpressGlassMesh
+    ) {
+      return;
+    }
 
     const dt = Math.min(rawDelta, 0.05);
     const speedMult = useUiStore.getState().snapshot.speed;
     const phases = liftPhasesRef.current;
     const dummy = dummyRef.current;
 
-    let chairCount = 0;
-    let cabinCount = 0;
+    let fixedCount = 0;
+    let detachCount = 0;
+    let gondolaCount = 0;
+    let expressCount = 0;
 
     for (let li = 0; li < liftRuntimeMeta.length; li++) {
       const meta = liftRuntimeMeta[li];
-      const { lift, spec, nodes, loopLength, scaleFactor } = meta;
+      const { lift, nodes, loopLength, scaleFactor } = meta;
 
       let phase = phases.get(lift.id) ?? 0;
       if (lift.isOpen && speedMult > 0) {
@@ -791,7 +699,6 @@ export function PistesAndLifts() {
       }
 
       const spacing = loopLength / lift.carrierCount;
-      const isCabin = spec.carrierKind === 'cabin';
 
       for (let ci = 0; ci < lift.carrierCount; ci++) {
         const sample = sampleLiftLoop(lift, phase + ci * spacing, nodes);
@@ -800,20 +707,48 @@ export function PistesAndLifts() {
         dummy.scale.setScalar(scaleFactor);
         dummy.updateMatrix();
 
-        if (isCabin) {
-          if (cabinCount < MAX_CABINS) {
-            cabinMesh.setMatrixAt(cabinCount++, dummy.matrix);
-          }
-        } else if (chairCount < MAX_CHAIRS) {
-          chairMesh.setMatrixAt(chairCount++, dummy.matrix);
+        switch (lift.type) {
+          case 'chair_fixed':
+            if (fixedCount < MAX_CHAIRS) {
+              chairFixedMesh.setMatrixAt(fixedCount++, dummy.matrix);
+            }
+            break;
+          case 'chair_detach':
+            if (detachCount < MAX_CHAIRS) {
+              chairDetachMesh.setMatrixAt(detachCount++, dummy.matrix);
+            }
+            break;
+          case 'gondola':
+            if (gondolaCount < MAX_CABINS) {
+              gondolaBodyMesh.setMatrixAt(gondolaCount, dummy.matrix);
+              gondolaGlassMesh.setMatrixAt(gondolaCount, dummy.matrix);
+              gondolaCount++;
+            }
+            break;
+          case 'gondola_express':
+            if (expressCount < MAX_CABINS) {
+              gondolaExpressBodyMesh.setMatrixAt(expressCount, dummy.matrix);
+              gondolaExpressGlassMesh.setMatrixAt(expressCount, dummy.matrix);
+              expressCount++;
+            }
+            break;
         }
       }
     }
 
-    chairMesh.count = chairCount;
-    cabinMesh.count = cabinCount;
-    chairMesh.instanceMatrix.needsUpdate = true;
-    cabinMesh.instanceMatrix.needsUpdate = true;
+    chairFixedMesh.count = fixedCount;
+    chairDetachMesh.count = detachCount;
+    gondolaBodyMesh.count = gondolaCount;
+    gondolaGlassMesh.count = gondolaCount;
+    gondolaExpressBodyMesh.count = expressCount;
+    gondolaExpressGlassMesh.count = expressCount;
+
+    chairFixedMesh.instanceMatrix.needsUpdate = true;
+    chairDetachMesh.instanceMatrix.needsUpdate = true;
+    gondolaBodyMesh.instanceMatrix.needsUpdate = true;
+    gondolaGlassMesh.instanceMatrix.needsUpdate = true;
+    gondolaExpressBodyMesh.instanceMatrix.needsUpdate = true;
+    gondolaExpressGlassMesh.instanceMatrix.needsUpdate = true;
   });
 
   return (
@@ -836,9 +771,6 @@ export function PistesAndLifts() {
           lift={lift}
           isSelected={isEntityMatch(selectedEntity, 'lift', lift.id)}
           isEraseHover={isEntityMatch(hoveredEraseEntity, 'lift', lift.id)}
-          stoneMap={chaletTextures.stoneMap}
-          timberMap={chaletTextures.timberMap}
-          slateMap={chaletTextures.slateMap}
         />
       ))}
 
@@ -871,54 +803,81 @@ export function PistesAndLifts() {
         <meshStandardMaterial map={barrierTex} roughness={0.55} />
       </instancedMesh>
 
-      {/* Lift intermediate steel pylons (instanced) */}
+      {/* Lift intermediate steel pylons (4 instanced sub-parts) */}
       <instancedMesh
         ref={pylonFootingRef}
-        args={[undefined, undefined, MAX_PYLONS]}
+        args={[pylonRes.footingGeometry, pylonRes.footingMaterial, MAX_PYLONS]}
         castShadow
         receiveShadow
         frustumCulled={false}
-      >
-        <boxGeometry args={[2.3, 4.2, 2.3]} />
-        <meshStandardMaterial color="#94a3b8" roughness={0.9} />
-      </instancedMesh>
+      />
       <instancedMesh
         ref={pylonMastRef}
-        args={[undefined, undefined, MAX_PYLONS]}
+        args={[pylonRes.mastGeometry, pylonRes.mastMaterial, MAX_PYLONS]}
         castShadow
         receiveShadow
         frustumCulled={false}
-      >
-        <cylinderGeometry args={[0.32, 0.56, 1, 8]} />
-        <meshStandardMaterial color="#64748b" roughness={0.48} metalness={0.6} />
-      </instancedMesh>
+      />
       <instancedMesh
         ref={pylonArmRef}
-        args={[undefined, undefined, MAX_PYLONS]}
+        args={[pylonRes.crossArmGeometry, pylonRes.crossArmMaterial, MAX_PYLONS]}
         castShadow
         frustumCulled={false}
-      >
-        <boxGeometry args={[1, 0.46, 0.65]} />
-        <meshStandardMaterial color="#475569" roughness={0.48} metalness={0.65} />
-      </instancedMesh>
+      />
+      <instancedMesh
+        ref={pylonSheaveRef}
+        args={[pylonRes.sheaveGeometry, pylonRes.sheaveMaterial, MAX_PYLONS * 2]}
+        castShadow
+        frustumCulled={false}
+      />
 
-      {/* Animated carriers: open chairs & enclosed gondola cabins */}
+      {/* Animated carriers: 4-seat fixed, 6-seat detach, 8-seat gondola, 10-seat express */}
       <instancedMesh
-        ref={chairRef}
-        args={[chairGeo, undefined, MAX_CHAIRS]}
+        ref={chairFixedRef}
+        args={[chairFixedRes.bodyGeometry, chairFixedRes.bodyMaterial, MAX_CHAIRS]}
         castShadow
         frustumCulled={false}
-      >
-        <meshStandardMaterial vertexColors roughness={0.42} metalness={0.28} />
-      </instancedMesh>
+      />
       <instancedMesh
-        ref={cabinRef}
-        args={[cabinGeo, undefined, MAX_CABINS]}
+        ref={chairDetachRef}
+        args={[chairDetachRes.bodyGeometry, chairDetachRes.bodyMaterial, MAX_CHAIRS]}
         castShadow
         frustumCulled={false}
-      >
-        <meshStandardMaterial vertexColors roughness={0.34} metalness={0.35} />
-      </instancedMesh>
+      />
+      <instancedMesh
+        ref={gondolaBodyRef}
+        args={[gondolaRes.bodyGeometry, gondolaRes.bodyMaterial, MAX_CABINS]}
+        castShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={gondolaGlassRef}
+        args={[
+          gondolaRes.glassGeometry!,
+          gondolaRes.glassMaterial!,
+          MAX_CABINS,
+        ]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={gondolaExpressBodyRef}
+        args={[
+          gondolaExpressRes.bodyGeometry,
+          gondolaExpressRes.bodyMaterial,
+          MAX_CABINS,
+        ]}
+        castShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={gondolaExpressGlassRef}
+        args={[
+          gondolaExpressRes.glassGeometry!,
+          gondolaExpressRes.glassMaterial!,
+          MAX_CABINS,
+        ]}
+        frustumCulled={false}
+      />
     </group>
   );
 }

@@ -19,6 +19,7 @@ import {
   Color,
   DoubleSide,
   Float32BufferAttribute,
+  FrontSide,
   MathUtils,
   MeshStandardMaterial,
   Vector3,
@@ -460,6 +461,7 @@ export function createFirTreeResources(seed = 1786): FirTreeResources {
     roughness: 0.9,
     metalness: 0,
     side: DoubleSide,
+    shadowSide: FrontSide,
   });
 
   let disposed = false;
