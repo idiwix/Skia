@@ -30,6 +30,12 @@ export interface Piste {
   avalancheRisk: number;
   avgSnowQuality: number;
   connectedLiftIds: string[];
+  activeSkiers: number;
+  priorityGroom: boolean;
+  isConnected: boolean;
+  connectionHint?: string;
+  debrisRemaining?: number;
+  controlDispatched?: boolean;
   createdDay: number;
 }
 
@@ -63,6 +69,9 @@ export interface Lift {
   isOpen: boolean;
   dailyUpkeep: number;
   buildCost: number;
+  isConnected: boolean;
+  connectionHint?: string;
+  connectedPisteIds: string[];
   createdDay: number;
 }
 
@@ -215,7 +224,13 @@ export interface ResortSnapshot {
   weatherLabel: string;
   snowConditionPct: number;
   avalancheAlertCount: number;
+  fastNight: boolean;
+  groomerCount: number;
+  pisteurCount: number;
+  injuredCount: number;
 }
+
+export type SkierSkill = 0 | 1 | 2 | 3;
 
 export interface ClearanceZone {
   id: string;

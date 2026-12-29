@@ -335,6 +335,8 @@ export function createLiftFromPlan(
     isOpen: true,
     dailyUpkeep: plan.dailyUpkeep,
     buildCost: plan.buildCost,
+    isConnected: true,
+    connectedPisteIds: [],
     createdDay,
   };
 }

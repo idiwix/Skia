@@ -402,9 +402,14 @@ export function createPisteFromEvaluation(
     isOpen: true,
     status: 'open',
     buildCost: evaluation.buildCost,
-    avalancheRisk: evaluation.grade === 'noire' ? 0.35 : evaluation.grade === 'rouge' ? 0.14 : 0.02,
+    avalancheRisk: evaluation.grade === 'noire' ? 24 : evaluation.grade === 'rouge' ? 10 : 0,
     avgSnowQuality: 100,
     connectedLiftIds: [],
+    activeSkiers: 0,
+    priorityGroom: false,
+    isConnected: true,
+    debrisRemaining: 0,
+    controlDispatched: false,
     createdDay,
   };
 }
