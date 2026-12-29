@@ -130,9 +130,9 @@ export function buildPisteRibbonGeometry(
         const b = rowA + c + 1;
         const d = rowB + c;
         const e = rowB + c + 1;
-        // CCW upward-facing (+Y) winding.
-        indices.push(a, d, b);
-        indices.push(b, d, e);
+        // CCW upward-facing (+Y) winding: (b - a) x (d - a) = r x t = +Y.
+        indices.push(a, b, d);
+        indices.push(b, e, d);
       }
     }
   }
@@ -377,7 +377,7 @@ function PisteRibbonMesh({
           bumpMap={
             condition < 0.65 ? corduroyTex.wornBumpMap : corduroyTex.bumpMap
           }
-          bumpScale={THREE.MathUtils.lerp(1.1, 0.85, condition)}
+          bumpScale={THREE.MathUtils.lerp(1.25, 1.05, condition)}
           roughnessMap={corduroyTex.roughnessMap}
           roughness={THREE.MathUtils.lerp(1.14, 1.0, condition)}
           color={tintColor}
@@ -388,7 +388,7 @@ function PisteRibbonMesh({
           depthWrite={false}
           polygonOffset
           polygonOffsetFactor={-1}
-          polygonOffsetUnits={-1}
+          polygonOffsetUnits={-2}
         />
       </mesh>
       {(isSelected || isEraseHover) && (
@@ -1289,6 +1289,8 @@ export function PistesAndLifts() {
           side={THREE.DoubleSide}
           roughness={0.55}
           metalness={0.02}
+          emissive="#ff5a14"
+          emissiveIntensity={0.28}
         />
       </instancedMesh>
 

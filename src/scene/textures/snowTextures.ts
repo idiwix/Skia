@@ -306,7 +306,7 @@ export function createCorduroySnowTextures(options?: {
   const wd = wornBumpImg.data;
   const rd = roughImg.data;
 
-  const ridgeCount = 24;
+  const ridgeCount = 22;
   const passCount = 5;
 
   for (let y = 0; y < size; y++) {
@@ -316,66 +316,66 @@ export function createCorduroySnowTextures(options?: {
       const edgeDist = Math.min(u, 1 - u);
 
       // Tight outer alpha feathering with full interior opacity so off-piste snow does not bleed through.
-      const alpha = smoothstep(0.0, 0.055, edgeDist);
-      // Subtle cool shaded snow berm strip along both edges (edgeDist in [0.05, 0.14]).
+      const alpha = smoothstep(0.0, 0.05, edgeDist);
+      // Distinct cool shaded snow berm strip along both edges (edgeDist in [0.04, 0.145]).
       const berm =
-        smoothstep(0.04, 0.085, edgeDist) *
-        (1 - smoothstep(0.085, 0.14, edgeDist));
+        smoothstep(0.035, 0.08, edgeDist) *
+        (1 - smoothstep(0.08, 0.145, edgeDist));
 
-      // 24 crisp parallel dameuse corduroy flutes running strictly down V (survives overview mipmaps).
+      // 22 crisp parallel dameuse corduroy flutes running strictly down V (survives overview mipmaps).
       const ridgeSin = Math.cos(TAU * ridgeCount * u);
-      const ridge = Math.pow(ridgeSin * 0.5 + 0.5, 0.85);
+      const ridge = Math.pow(ridgeSin * 0.5 + 0.5, 0.8);
 
       // 5 alternating snowcat passes across piste width with crisp lane seams.
       const passPos = u * passCount;
       const passIdx = Math.min(passCount - 1, Math.floor(passPos));
       const passLocal = passPos - passIdx;
       const passEdgeBlend =
-        smoothstep(0.0, 0.075, passLocal) * smoothstep(1.0, 0.925, passLocal);
+        smoothstep(0.0, 0.07, passLocal) * smoothstep(1.0, 0.93, passLocal);
       const passContrast =
-        (passIdx % 2 === 0 ? 1 : -1) * 0.095 * passEdgeBlend;
-      const passSeam = (1 - passEdgeBlend) * 0.18;
+        (passIdx % 2 === 0 ? 1 : -1) * 0.13 * passEdgeBlend;
+      const passSeam = (1 - passEdgeBlend) * 0.24;
 
       // Longitudinal comb chatter tiling seamlessly along V.
       const combGrain = tileFbm(u * 6, v, 24, 2, seed + 37);
       const fineGrain = tileNoise(u * 32, v * 32, 32, seed + 109);
 
-      // Clean, brighter neutral-white groomed snow palette (#e6edf2 - #f5f8fa).
+      // Crisp neutral-white groomed snow palette (#dfe8f0 - #f7fafc) with clear stripe modulation.
       const snowT = clamp(
         0.5 +
-          (ridge - 0.5) * 0.62 +
+          (ridge - 0.5) * 0.78 +
           passContrast -
           passSeam +
-          (combGrain - 0.5) * 0.06 +
-          (fineGrain - 0.5) * 0.04,
+          (combGrain - 0.5) * 0.05 +
+          (fineGrain - 0.5) * 0.03,
         0,
         1,
       );
 
-      let rr = lerp(230, 245, snowT);
-      let gg = lerp(237, 248, snowT);
-      let bb = lerp(242, 250, snowT);
+      let rr = lerp(223, 247, snowT);
+      let gg = lerp(232, 250, snowT);
+      let bb = lerp(240, 252, snowT);
 
-      // Recessed cool-shaded snow berm lip along both sides (~#c4d3e1).
+      // Recessed cool-shaded snow berm lip along both sides (~#b7c8d9).
       if (berm > 0) {
-        rr = lerp(rr, 196, berm * 0.65);
-        gg = lerp(gg, 211, berm * 0.65);
-        bb = lerp(bb, 225, berm * 0.65);
+        rr = lerp(rr, 183, berm * 0.72);
+        gg = lerp(gg, 200, berm * 0.72);
+        bb = lerp(bb, 217, berm * 0.72);
       }
 
       const o = (y * size + x) * 4;
-      ad[o] = clamp(Math.round(rr), 192, 248);
-      ad[o + 1] = clamp(Math.round(gg), 206, 250);
-      ad[o + 2] = clamp(Math.round(bb), 220, 252);
+      ad[o] = clamp(Math.round(rr), 180, 250);
+      ad[o + 1] = clamp(Math.round(gg), 196, 252);
+      ad[o + 2] = clamp(Math.round(bb), 212, 254);
       ad[o + 3] = clamp(Math.round(alpha * 255), 0, 255);
 
       // Strong parallel groomed corduroy bump heightfield.
       const freshBump =
         128 +
-        ridgeSin * 76 -
-        passSeam * 110 +
+        ridgeSin * 88 -
+        passSeam * 125 +
         (combGrain - 0.5) * 14 +
-        berm * 28;
+        berm * 32;
       const bv = clamp(Math.round(freshBump), 12, 248);
       bd[o] = bv;
       bd[o + 1] = bv;
