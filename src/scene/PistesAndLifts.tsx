@@ -377,9 +377,9 @@ function PisteRibbonMesh({
           bumpMap={
             condition < 0.65 ? corduroyTex.wornBumpMap : corduroyTex.bumpMap
           }
-          bumpScale={THREE.MathUtils.lerp(1.25, 1.05, condition)}
+          bumpScale={THREE.MathUtils.lerp(2.0, 2.8, condition)}
           roughnessMap={corduroyTex.roughnessMap}
-          roughness={THREE.MathUtils.lerp(1.14, 1.0, condition)}
+          roughness={THREE.MathUtils.lerp(1.18, 1.0, condition)}
           color={tintColor}
           vertexColors
           transparent

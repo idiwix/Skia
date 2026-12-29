@@ -410,7 +410,7 @@ function TerrainWorld() {
       createOffPisteSnowTextures({
         seed: getTerrainSeed(),
         maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
-        repeat: 32,
+        repeat: 42,
       }),
     [gl],
   );
@@ -439,7 +439,7 @@ function TerrainWorld() {
         <meshStandardMaterial
           map={offPisteSnow.map}
           bumpMap={offPisteSnow.bumpMap}
-          bumpScale={1.25}
+          bumpScale={2.6}
           roughnessMap={offPisteSnow.roughnessMap}
           roughness={1.0}
           metalness={0.0}
