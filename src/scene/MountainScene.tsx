@@ -19,7 +19,6 @@ import { PistesAndLifts } from './PistesAndLifts';
 import { VillageBuildings } from './VillageBuildings';
 import { scenePerf } from './perf';
 import {
-  buildTerrainTextures,
   createSnowWearTexture,
   sampleTerrainGrid,
   type TerrainGridData,
@@ -54,14 +53,54 @@ function buildTerrainGeometry(grid: TerrainGridData): THREE.BufferGeometry {
       uvs[i * 2] = u;
       uvs[i * 2 + 1] = v;
 
-      // Subtle cool concavity AO tint in bowls and gullies for sculpted Alpine depth.
+      // Subtle cool concavity AO + north-slope shade + Alpine scree/granite cliff coloring.
       const ao = grid.ao[i];
       const slope = grid.slopes[i];
+      const h = grid.heights[i];
+      const nx = grid.normals[i * 3];
+      const nz = grid.normals[i * 3 + 2];
+      const isVillage = grid.village[i];
+
       const coolFactor = Math.max(0, 1 - ao) * 0.45;
-      const rockHighlight = slope > 52 ? 0.96 : 1.0;
-      colors[i * 3] = (ao - coolFactor * 0.14) * rockHighlight;
-      colors[i * 3 + 1] = (ao - coolFactor * 0.04) * rockHighlight;
-      colors[i * 3 + 2] = Math.min(1.04, (ao + coolFactor * 0.12) * rockHighlight);
+      const northShade = THREE.MathUtils.smoothstep(-nz, -0.1, 0.7) * 0.08;
+      let r = THREE.MathUtils.clamp(ao - coolFactor * 0.12 - northShade * 0.9, 0.74, 1.01);
+      let g = THREE.MathUtils.clamp(ao - coolFactor * 0.04 - northShade * 0.4, 0.79, 1.01);
+      let b = THREE.MathUtils.clamp(ao + coolFactor * 0.06 + northShade * 0.2, 0.85, 1.03);
+
+      const breakup =
+        Math.sin(x * 0.023 + z * 0.019) * 4.5 +
+        Math.cos(x * 0.051 - z * 0.043) * 2.5;
+      const elevMask = THREE.MathUtils.smoothstep(h, 195, 385);
+      const rockStart = THREE.MathUtils.lerp(52, 36, elevMask);
+      const adjSlope = slope + breakup * 0.65;
+      const sunExpose = THREE.MathUtils.clamp(nx * 0.55 + nz * 0.65, -1, 1);
+
+      const screeMask =
+        THREE.MathUtils.smoothstep(adjSlope, rockStart - 16, rockStart + 1) *
+        (1 - isVillage * 0.9);
+      const cliffMask =
+        THREE.MathUtils.smoothstep(
+          adjSlope + sunExpose * 4.5,
+          rockStart - 1,
+          rockStart + 15,
+        ) *
+        (1 - isVillage * 0.9);
+
+      if (screeMask > 0.005) {
+        const sWeight = screeMask * (0.48 + 0.52 * elevMask);
+        r = THREE.MathUtils.lerp(r, 0.38, sWeight);
+        g = THREE.MathUtils.lerp(g, 0.4, sWeight);
+        b = THREE.MathUtils.lerp(b, 0.44, sWeight);
+      }
+      if (cliffMask > 0.005) {
+        r = THREE.MathUtils.lerp(r, 0.16, cliffMask);
+        g = THREE.MathUtils.lerp(g, 0.18, cliffMask);
+        b = THREE.MathUtils.lerp(b, 0.21, cliffMask);
+      }
+
+      colors[i * 3] = r;
+      colors[i * 3 + 1] = g;
+      colors[i * 3 + 2] = b;
     }
   }
 
@@ -366,13 +405,12 @@ function TerrainWorld() {
   const gl = useThree((s) => s.gl);
   const grid = useMemo(() => sampleTerrainGrid(TERRAIN_SEGMENTS), []);
   const terrainGeo = useMemo(() => buildTerrainGeometry(grid), [grid]);
-  const terrainTex = useMemo(() => buildTerrainTextures(grid), [grid]);
   const offPisteSnow = useMemo(
     () =>
       createOffPisteSnowTextures({
         seed: getTerrainSeed(),
         maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
-        repeat: 36,
+        repeat: 32,
       }),
     [gl],
   );
@@ -383,13 +421,12 @@ function TerrainWorld() {
   useEffect(() => {
     return () => {
       terrainGeo.dispose();
-      terrainTex.dispose();
       offPisteSnow.dispose();
       wearGeo.dispose();
       wearTex.dispose();
       skirtGeo.dispose();
     };
-  }, [terrainGeo, terrainTex, offPisteSnow, wearGeo, wearTex, skirtGeo]);
+  }, [terrainGeo, offPisteSnow, wearGeo, wearTex, skirtGeo]);
 
   return (
     <group name="alpine-world">
@@ -400,12 +437,12 @@ function TerrainWorld() {
         receiveShadow
       >
         <meshStandardMaterial
-          map={terrainTex.map}
+          map={offPisteSnow.map}
           bumpMap={offPisteSnow.bumpMap}
-          bumpScale={1.35}
+          bumpScale={1.25}
           roughnessMap={offPisteSnow.roughnessMap}
           roughness={1.0}
-          metalness={0.02}
+          metalness={0.0}
           vertexColors
         />
       </mesh>

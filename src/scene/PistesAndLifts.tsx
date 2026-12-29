@@ -10,11 +10,12 @@ import {
   sampleLiftLoop,
 } from '../data/lifts';
 import { GRADE_META } from '../sim/grading';
-import { getHeight } from '../sim/terrain';
+import { getHeight, getNormal, getSlopePct } from '../sim/terrain';
 import { useUiStore } from '../store/uiStore';
 import type { Lift, Piste, SelectedEntity, Vec3 } from '../types';
 import {
   type CorduroySnowTextureSet,
+  clampAnisotropy,
   createCorduroySnowTextures,
 } from './textures/snowTextures';
 import {
@@ -25,34 +26,39 @@ import {
 } from './assets/buildLiftAssets';
 
 const MAX_JALONS = 4096;
+const MAX_NETS = 1024;
 const MAX_BARRIERS = 512;
 const MAX_PYLONS = 512;
 const MAX_CHAIRS = 1024;
 const MAX_CABINS = 512;
 
-const JALON_CULL_SQ = 360 * 360;
+const JALON_CULL_SQ = 2400 * 2400;
+const NET_CULL_SQ = 2400 * 2400;
 const BARRIER_CULL_SQ = 400 * 400;
 const SHEAVE_CULL_SQ = 360 * 360;
 const DETAIL_CULL_SQ = 380 * 380;
 const CAM_MOVE_SQ = 15 * 15;
 
 /**
- * Builds a terrain-conforming piste ribbon with 5 cross-section vertices per sample
- * so curved trails hug convex & concave slopes tightly without z-fighting.
+ * Builds a terrain-conforming piste ribbon with 7 cross-section vertices per sample:
+ * - U in [0, 1] spans across piste width
+ * - V increments by 3D arc length downhill so corduroy stripes flow strictly down-slope
+ * - Lifted along terrain normal (+0.08 to +0.12 m for real pistes) with vertex-colored edge berms
  */
 export function buildPisteRibbonGeometry(
   samples: Vec3[],
   width: number,
-  yBiasCenter = 0.28,
+  normalLift = 0.11,
 ): THREE.BufferGeometry {
   const n = samples.length;
-  const cols = 5;
-  const uFracs = [-1, -0.78, 0, 0.78, 1];
-  const uTex = [0, 0.11, 0.5, 0.89, 1];
+  const cols = 7;
+  const uFracs = [-1, -0.84, -0.45, 0, 0.45, 0.84, 1];
+  const uTex = [0, 0.08, 0.275, 0.5, 0.725, 0.92, 1];
   const halfW = width * 0.5;
 
   const positions = new Float32Array(n * cols * 3);
   const uvs = new Float32Array(n * cols * 2);
+  const colors = new Float32Array(n * cols * 3);
   const indices: number[] = [];
 
   let runDist = 0;
@@ -62,7 +68,7 @@ export function buildPisteRibbonGeometry(
     const prev = samples[Math.max(0, i - 1)];
     const next = samples[Math.min(n - 1, i + 1)];
     if (i > 0) {
-      runDist += Math.hypot(p.x - prev.x, p.z - prev.z);
+      runDist += Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
     }
 
     let tx = next.x - prev.x;
@@ -74,21 +80,46 @@ export function buildPisteRibbonGeometry(
     const rx = -tz;
     const rz = tx;
 
-    const vCoord = runDist / 16;
+    const vCoord = runDist / 14;
 
     for (let c = 0; c < cols; c++) {
       const f = uFracs[c];
+      const absF = Math.abs(f);
       const vx = p.x + rx * (f * halfW);
       const vz = p.z + rz * (f * halfW);
-      const edgeTaper = 1 - Math.abs(f) * 0.64;
-      const vy = getHeight(vx, vz) + yBiasCenter * edgeTaper;
+      const h = getHeight(vx, vz);
+      const nrm = getNormal(vx, vz);
+
+      let lift: number;
+      if (normalLift <= 0.15) {
+        if (absF <= 0.45) lift = 0.12;
+        else if (absF < 0.99) lift = 0.105;
+        else lift = 0.08;
+      } else {
+        lift = normalLift * (1 - absF * 0.28);
+      }
 
       const idx = i * cols + c;
-      positions[idx * 3] = vx;
-      positions[idx * 3 + 1] = vy;
-      positions[idx * 3 + 2] = vz;
+      positions[idx * 3] = vx + nrm.x * lift;
+      positions[idx * 3 + 1] = h + nrm.y * lift;
+      positions[idx * 3 + 2] = vz + nrm.z * lift;
       uvs[idx * 2] = uTex[c];
       uvs[idx * 2 + 1] = vCoord;
+
+      // Subtle shaded snow-berm darkening along left/right edges (U ≈ 0 and U ≈ 1).
+      if (absF >= 0.99) {
+        colors[idx * 3] = 0.74;
+        colors[idx * 3 + 1] = 0.8;
+        colors[idx * 3 + 2] = 0.88;
+      } else if (absF >= 0.8) {
+        colors[idx * 3] = 0.86;
+        colors[idx * 3 + 1] = 0.9;
+        colors[idx * 3 + 2] = 0.95;
+      } else {
+        colors[idx * 3] = 1.0;
+        colors[idx * 3 + 1] = 1.0;
+        colors[idx * 3 + 2] = 1.0;
+      }
     }
 
     if (i < n - 1) {
@@ -109,6 +140,7 @@ export function buildPisteRibbonGeometry(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -225,6 +257,54 @@ function createBarrierTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function buildSafetyNetGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(5.6, 1.55, 0.22);
+  geo.translate(0, 0.8, 0);
+  return geo;
+}
+
+function createSafetyNetTexture(maxAnisotropy?: number): THREE.CanvasTexture {
+  const w = 128;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Solid bright safety-orange top and bottom bands for crisp overhead readability.
+  ctx.fillStyle = '#ff5a14';
+  ctx.fillRect(0, 0, w, 12);
+  ctx.fillRect(0, h - 10, w, 10);
+
+  // Orange diamond/mesh lattice across the middle with transparent cutouts.
+  ctx.strokeStyle = '#ff5a14';
+  ctx.lineWidth = 3;
+  for (let x = -h; x < w + h; x += 14) {
+    ctx.beginPath();
+    ctx.moveTo(x, 10);
+    ctx.lineTo(x + h - 20, h - 10);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x + h - 20, 10);
+    ctx.lineTo(x, h - 10);
+    ctx.stroke();
+  }
+
+  // Dark vertical support stakes at edges and center.
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, 0, 6, h);
+  ctx.fillRect(Math.floor(w * 0.5) - 3, 0, 6, h);
+  ctx.fillRect(w - 6, 0, 6, h);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = clampAnisotropy(maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function isEntityMatch(
   a: SelectedEntity | null,
   kind: SelectedEntity['kind'],
@@ -249,7 +329,7 @@ function PisteRibbonMesh({
   isEraseHover,
 }: PisteMeshProps) {
   const geometry = useMemo(
-    () => buildPisteRibbonGeometry(piste.samples, piste.width, 0.28),
+    () => buildPisteRibbonGeometry(piste.samples, piste.width, 0.11),
     [piste.samples, piste.width],
   );
 
@@ -277,8 +357,8 @@ function PisteRibbonMesh({
     if (isEraseHover) return '#fca5a5';
     if (isSelected) return '#bae6fd';
     if (!piste.isOpen) return '#dbeafe';
-    const col = new THREE.Color('#dce7f4').lerp(
-      new THREE.Color('#fafdff'),
+    const col = new THREE.Color('#eef3f7').lerp(
+      new THREE.Color('#ffffff'),
       condition,
     );
     return `#${col.getHexString()}`;
@@ -297,17 +377,18 @@ function PisteRibbonMesh({
           bumpMap={
             condition < 0.65 ? corduroyTex.wornBumpMap : corduroyTex.bumpMap
           }
-          bumpScale={THREE.MathUtils.lerp(1.15, 0.72, condition)}
+          bumpScale={THREE.MathUtils.lerp(1.1, 0.85, condition)}
           roughnessMap={corduroyTex.roughnessMap}
-          roughness={THREE.MathUtils.lerp(0.95, 0.76, condition)}
+          roughness={THREE.MathUtils.lerp(1.14, 1.0, condition)}
           color={tintColor}
+          vertexColors
           transparent
-          opacity={piste.isOpen ? 0.94 : 0.7}
+          opacity={piste.isOpen ? 0.98 : 0.74}
           metalness={0.02}
           depthWrite={false}
           polygonOffset
-          polygonOffsetFactor={-2}
-          polygonOffsetUnits={-2}
+          polygonOffsetFactor={-1}
+          polygonOffsetUnits={-1}
         />
       </mesh>
       {(isSelected || isEraseHover) && (
@@ -522,9 +603,14 @@ export function PistesAndLifts() {
     [gl],
   );
   const barrierTex = useMemo(() => createBarrierTexture(), []);
+  const safetyNetTex = useMemo(
+    () => createSafetyNetTexture(gl.capabilities.getMaxAnisotropy()),
+    [gl],
+  );
 
   const jalonShaftRef = useRef<THREE.InstancedMesh>(null);
   const jalonCapRef = useRef<THREE.InstancedMesh>(null);
+  const netRef = useRef<THREE.InstancedMesh>(null);
   const barrierRef = useRef<THREE.InstancedMesh>(null);
 
   const pylonFootingRef = useRef<THREE.InstancedMesh>(null);
@@ -540,6 +626,7 @@ export function PistesAndLifts() {
   const gondolaExpressGlassRef = useRef<THREE.InstancedMesh>(null);
 
   const barrierGeo = useMemo(() => buildBarrierGeometry(), []);
+  const safetyNetGeo = useMemo(() => buildSafetyNetGeometry(), []);
   const pylonRes = useMemo(() => createLiftPylonResources(), []);
   const chairFixedRes = useMemo(() => createLiftCarrierResources('chair_fixed'), []);
   const chairDetachRes = useMemo(() => createLiftCarrierResources('chair_detach'), []);
@@ -554,6 +641,8 @@ export function PistesAndLifts() {
       corduroyTex.dispose();
       barrierGeo.dispose();
       barrierTex.dispose();
+      safetyNetGeo.dispose();
+      safetyNetTex.dispose();
       pylonRes.dispose();
       chairFixedRes.dispose();
       chairDetachRes.dispose();
@@ -564,6 +653,8 @@ export function PistesAndLifts() {
     corduroyTex,
     barrierGeo,
     barrierTex,
+    safetyNetGeo,
+    safetyNetTex,
     pylonRes,
     chairFixedRes,
     chairDetachRes,
@@ -585,6 +676,7 @@ export function PistesAndLifts() {
   const liftPhasesRef = useRef<Map<string, number>>(new Map());
   const dummyRef = useRef(new THREE.Object3D());
   const jalonRecordsRef = useRef<JalonRecord[]>([]);
+  const netRecordsRef = useRef<BarrierRecord[]>([]);
   const barrierRecordsRef = useRef<BarrierRecord[]>([]);
   const sheaveRecordsRef = useRef<SheaveRecord[]>([]);
   const pisteDetailDirtyRef = useRef(true);
@@ -593,16 +685,24 @@ export function PistesAndLifts() {
   const tmpMatRef = useRef(new THREE.Matrix4());
   const tmpColRef = useRef(new THREE.Color());
 
-  // Precompute jalon poles and closed-run barriers when pistes change.
+  // Precompute jalon poles, safety netting strips, and closed-run barriers when pistes change.
   useEffect(() => {
     const shaftMesh = jalonShaftRef.current;
     const capMesh = jalonCapRef.current;
+    const netMesh = netRef.current;
     const barrierMesh = barrierRef.current;
-    if (!shaftMesh || !capMesh || !barrierMesh) return;
+    if (!shaftMesh || !capMesh || !netMesh || !barrierMesh) return;
 
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const xAxis = new THREE.Vector3();
+    const yAxis = new THREE.Vector3();
+    const zAxis = new THREE.Vector3();
+    const basisMat = new THREE.Matrix4();
+
     const jalonRecords: JalonRecord[] = [];
+    const netRecords: BarrierRecord[] = [];
     const barrierRecords: BarrierRecord[] = [];
 
     for (let pi = 0; pi < pistes.length; pi++) {
@@ -612,22 +712,58 @@ export function PistesAndLifts() {
 
       const gradeCol = GRADE_META[piste.grade].color;
       col.set(gradeCol);
-      const halfOffset = piste.width * 0.48;
-      let accDist = 0;
-      let nextJalonDist = 14;
+      const halfOffset = piste.width * 0.5;
+      const netHalfOffset = piste.width * 0.515;
+      const isSteepGrade = piste.grade === 'rouge' || piste.grade === 'noire';
 
-      for (
-        let i = 1;
-        i < samples.length && jalonRecords.length < MAX_JALONS - 2;
-        i++
-      ) {
+      const cumDist = new Float32Array(samples.length);
+      for (let i = 1; i < samples.length; i++) {
         const prev = samples[i - 1];
         const curr = samples[i];
-        const seg = Math.hypot(curr.x - prev.x, curr.z - prev.z);
-        accDist += seg;
+        cumDist[i] = cumDist[i - 1] + Math.hypot(curr.x - prev.x, curr.z - prev.z);
+      }
+      const totalDist = cumDist[samples.length - 1];
 
-        if (accDist >= nextJalonDist || i === samples.length - 1) {
-          nextJalonDist = accDist + 32;
+      const sampleAtDist = (dist: number) => {
+        const d = Math.max(0, Math.min(totalDist, dist));
+        let lo = 0;
+        let hi = samples.length - 2;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (cumDist[mid + 1] < d) lo = mid + 1;
+          else hi = mid;
+        }
+        const a = samples[lo];
+        const b = samples[lo + 1];
+        const span = Math.max(1e-4, cumDist[lo + 1] - cumDist[lo]);
+        const t = (d - cumDist[lo]) / span;
+        const tx = b.x - a.x;
+        const tz = b.z - a.z;
+        const len = Math.hypot(tx, tz) || 1;
+        return {
+          x: a.x + tx * t,
+          z: a.z + tz * t,
+          tx: tx / len,
+          tz: tz / len,
+        };
+      };
+
+      let nextJalonDist = 12;
+      let sideCooldownNeg = 0;
+      let sideCooldownPos = 0;
+      let steepCooldown = 0;
+
+      for (let i = 1; i < samples.length; i++) {
+        const prev = samples[i - 1];
+        const curr = samples[i];
+        const seg = cumDist[i] - cumDist[i - 1];
+        const accDist = cumDist[i];
+
+        if (
+          jalonRecords.length < MAX_JALONS - 2 &&
+          (accDist >= nextJalonDist || i === samples.length - 1)
+        ) {
+          nextJalonDist = accDist + 26;
           let tx = curr.x - prev.x;
           let tz = curr.z - prev.z;
           const len = Math.hypot(tx, tz) || 1;
@@ -642,14 +778,14 @@ export function PistesAndLifts() {
             const jz = curr.z + rz * (side * halfOffset);
             const jy = getHeight(jx, jz);
 
-            dummy.position.set(jx, jy + 1.05, jz);
+            dummy.position.set(jx, jy + 1.12, jz);
             dummy.rotation.set(0, 0, side * 0.04);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
             const shaftMatrix = new Float32Array(16);
             dummy.matrix.toArray(shaftMatrix);
 
-            dummy.position.set(jx, jy + 2.22, jz);
+            dummy.position.set(jx, jy + 2.35, jz);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
@@ -666,6 +802,85 @@ export function PistesAndLifts() {
               g: col.g,
               b: col.b,
             });
+          }
+        }
+
+        // Occasional bright orange safety netting strips on outer turns & steep rouge/noire sections.
+        sideCooldownNeg -= seg;
+        sideCooldownPos -= seg;
+        steepCooldown -= seg;
+
+        if (
+          i <= samples.length - 2 &&
+          samples.length >= 4 &&
+          netRecords.length < MAX_NETS
+        ) {
+          const pBack = samples[Math.max(0, i - 2)];
+          const pFwd = samples[Math.min(samples.length - 1, i + 2)];
+          let inX = curr.x - pBack.x;
+          let inZ = curr.z - pBack.z;
+          const inLen = Math.hypot(inX, inZ) || 1;
+          inX /= inLen;
+          inZ /= inLen;
+
+          let outX = pFwd.x - curr.x;
+          let outZ = pFwd.z - curr.z;
+          const outLen = Math.hypot(outX, outZ) || 1;
+          outX /= outLen;
+          outZ /= outLen;
+
+          const cross = inX * outZ - inZ * outX;
+          const dot = inX * outX + inZ * outZ;
+          const turnAngle = Math.atan2(cross, dot);
+          const outerSide: -1 | 1 = cross < 0 ? 1 : -1;
+          const cooldown = outerSide === -1 ? sideCooldownNeg : sideCooldownPos;
+
+          const absTurn = Math.abs(turnAngle);
+          const isHardTurn = absTurn >= 0.085;
+          const isSteepTurn = isSteepGrade && absTurn >= 0.042;
+          const isSteepStraight =
+            isSteepGrade &&
+            steepCooldown <= 0 &&
+            getSlopePct(curr.x, curr.z) >= 30;
+
+          if (
+            (isHardTurn || isSteepTurn || isSteepStraight) &&
+            cooldown <= 0
+          ) {
+            const panelCount = isHardTurn ? 5 : isSteepTurn ? 4 : 3;
+            const centerDist = cumDist[i];
+
+            for (let k = 0; k < panelCount && netRecords.length < MAX_NETS; k++) {
+              const dPanel = centerDist + (k - (panelCount - 1) * 0.5) * 5.5;
+              if (dPanel < 3 || dPanel > totalDist - 3) continue;
+
+              const sp = sampleAtDist(dPanel);
+              const rx = -sp.tz;
+              const rz = sp.tx;
+              const cx = sp.x + rx * (outerSide * netHalfOffset);
+              const cz = sp.z + rz * (outerSide * netHalfOffset);
+              const yMid = getHeight(cx, cz);
+
+              const pAx = cx - sp.tx * 2.75;
+              const pAz = cz - sp.tz * 2.75;
+              const pBx = cx + sp.tx * 2.75;
+              const pBz = cz + sp.tz * 2.75;
+              const yA = getHeight(pAx, pAz);
+              const yB = getHeight(pBx, pBz);
+
+              xAxis.set(pBx - pAx, yB - yA, pBz - pAz).normalize();
+              zAxis.crossVectors(xAxis, upVec).normalize();
+              yAxis.crossVectors(zAxis, xAxis).normalize();
+              basisMat.makeBasis(xAxis, yAxis, zAxis).setPosition(cx, yMid, cz);
+
+              const matrix = new Float32Array(16);
+              basisMat.toArray(matrix);
+              netRecords.push({ x: cx, y: yMid, z: cz, matrix });
+            }
+
+            if (outerSide === -1) sideCooldownNeg = 65;
+            else sideCooldownPos = 65;
+            if (isSteepStraight) steepCooldown = 95;
           }
         }
       }
@@ -707,14 +922,19 @@ export function PistesAndLifts() {
     }
 
     jalonRecordsRef.current = jalonRecords;
+    netRecordsRef.current = netRecords;
     barrierRecordsRef.current = barrierRecords;
     pisteDetailDirtyRef.current = true;
 
-    capMesh.setColorAt(0, col.set('#ffffff'));
+    col.set('#ffffff');
+    shaftMesh.setColorAt(0, col);
+    capMesh.setColorAt(0, col);
+    if (shaftMesh.instanceColor) shaftMesh.instanceColor.needsUpdate = true;
     if (capMesh.instanceColor) capMesh.instanceColor.needsUpdate = true;
 
     shaftMesh.count = 0;
     capMesh.count = 0;
+    netMesh.count = 0;
     barrierMesh.count = 0;
   }, [pistes]);
 
@@ -822,8 +1042,9 @@ export function PistesAndLifts() {
 
       const shaftMesh = jalonShaftRef.current;
       const capMesh = jalonCapRef.current;
+      const netMesh = netRef.current;
       const barrierMesh = barrierRef.current;
-      if (shaftMesh && capMesh && barrierMesh) {
+      if (shaftMesh && capMesh && netMesh && barrierMesh) {
         const jalons = jalonRecordsRef.current;
         let visJalons = 0;
         for (let i = 0; i < jalons.length && visJalons < MAX_JALONS; i++) {
@@ -837,6 +1058,7 @@ export function PistesAndLifts() {
             mat.fromArray(j.capMatrix);
             capMesh.setMatrixAt(visJalons, mat);
             col.setRGB(j.r, j.g, j.b);
+            shaftMesh.setColorAt(visJalons, col);
             capMesh.setColorAt(visJalons, col);
             visJalons++;
           }
@@ -845,7 +1067,23 @@ export function PistesAndLifts() {
         capMesh.count = visJalons;
         shaftMesh.instanceMatrix.needsUpdate = true;
         capMesh.instanceMatrix.needsUpdate = true;
+        if (shaftMesh.instanceColor) shaftMesh.instanceColor.needsUpdate = true;
         if (capMesh.instanceColor) capMesh.instanceColor.needsUpdate = true;
+
+        const nets = netRecordsRef.current;
+        let visNets = 0;
+        for (let i = 0; i < nets.length && visNets < MAX_NETS; i++) {
+          const n = nets[i];
+          const dx = n.x - camX;
+          const dy = n.y - camY;
+          const dz = n.z - camZ;
+          if (dx * dx + dy * dy + dz * dz < NET_CULL_SQ) {
+            mat.fromArray(n.matrix);
+            netMesh.setMatrixAt(visNets++, mat);
+          }
+        }
+        netMesh.count = visNets;
+        netMesh.instanceMatrix.needsUpdate = true;
 
         const barriers = barrierRecordsRef.current;
         let visBarriers = 0;
@@ -1019,23 +1257,39 @@ export function PistesAndLifts() {
         />
       ))}
 
-      {/* Edge jalon poles (instanced) */}
+      {/* Edge jalon poles (instanced, colored by piste difficulty) */}
       <instancedMesh
         ref={jalonShaftRef}
         args={[undefined, undefined, MAX_JALONS]}
         castShadow
         frustumCulled={false}
       >
-        <cylinderGeometry args={[0.09, 0.11, 2.2, 6]} />
-        <meshStandardMaterial color="#e2e8f0" roughness={0.65} />
+        <cylinderGeometry args={[0.1, 0.12, 2.35, 6]} />
+        <meshStandardMaterial color="#ffffff" roughness={0.55} />
       </instancedMesh>
       <instancedMesh
         ref={jalonCapRef}
         args={[undefined, undefined, MAX_JALONS]}
         frustumCulled={false}
       >
-        <cylinderGeometry args={[0.16, 0.16, 0.42, 8]} />
+        <cylinderGeometry args={[0.2, 0.16, 0.45, 6]} />
         <meshStandardMaterial roughness={0.45} metalness={0.05} />
+      </instancedMesh>
+
+      {/* Occasional bright orange safety netting (filets) on outer turns & steep runs */}
+      <instancedMesh
+        ref={netRef}
+        args={[safetyNetGeo, undefined, MAX_NETS]}
+        castShadow={false}
+        frustumCulled={false}
+      >
+        <meshStandardMaterial
+          map={safetyNetTex}
+          alphaTest={0.4}
+          side={THREE.DoubleSide}
+          roughness={0.55}
+          metalness={0.02}
+        />
       </instancedMesh>
 
       {/* Closed-run orange ski patrol barriers (instanced) */}

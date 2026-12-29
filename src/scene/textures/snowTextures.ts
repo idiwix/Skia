@@ -99,8 +99,8 @@ export function clampAnisotropy(maxAnisotropy?: number): number {
 /**
  * Generates seamless tileable off-piste Alpine snow channels:
  * - Warped multi-octave wind-swept sastrugi drifts & hollows
- * - Gentle blue-tinted shadow hollows (#d5e5f7-#e4effb) vs sunlit crests (#f6faff-#ffffff)
- * - Sparse crystalline micro-sparkle glints with sharp roughness drops
+ * - Cool blue-grey shadow variation (#b8cce0-#dde8f2) for clear contrast against groomed pistes
+ * - Matte powder roughness (0.85-0.95)
  */
 export function generateOffPisteSnowTile(
   size = 256,
@@ -128,52 +128,44 @@ export function generateOffPisteSnowTile(
       const sastrugiPhase = TAU * (3 * (u + v) + warpU * 2.2 - warpV * 0.9);
       const sastrugi = Math.pow(Math.sin(sastrugiPhase) * 0.5 + 0.5, 1.35);
       const fine = tileFbm(u, v, 20, 3, seed + 71);
-      const sparkle = hash2D(x, y, seed + 211);
 
       const heightField = clamp(
         drift * 0.66 + sastrugi * 0.26 + (fine - 0.5) * 0.14,
         0,
         1,
       );
-      const crestT = smoothstep(0.16, 0.86, heightField);
+      const crestT = smoothstep(0.14, 0.88, heightField);
 
-      // Cool blue-tinted hollows transitioning to crisp sunlit Alpine powder crests.
-      const troughR = lerp(213, 228, fine);
-      const troughG = lerp(229, 239, fine);
-      const troughB = lerp(247, 251, fine);
+      // Cool blue-grey shadow troughs (#b8cce0) to soft sunlit drifts (#dde8f2).
+      const fineTrough = (fine - 0.5) * 8;
+      const fineCrest = (fine - 0.5) * 6;
+      const troughR = 184 + fineTrough;
+      const troughG = 204 + fineTrough;
+      const troughB = 224 + fineTrough;
 
-      const crestR = lerp(246, 255, fine);
-      const crestG = lerp(250, 255, fine);
-      const crestB = 255;
+      const crestR = 221 + fineCrest;
+      const crestG = 232 + fineCrest;
+      const crestB = 242 + fineCrest;
 
-      let rr = lerp(troughR, crestR, crestT);
-      let gg = lerp(troughG, crestG, crestT);
-      let bb = lerp(troughB, crestB, crestT);
+      const rr = lerp(troughR, crestR, crestT);
+      const gg = lerp(troughG, crestG, crestT);
+      const bb = lerp(troughB, crestB, crestT);
 
-      const hasGlint = sparkle > 0.986;
-      if (hasGlint) {
-        const glintBoost = ((sparkle - 0.986) / 0.014) * 10 + 4;
-        rr += glintBoost;
-        gg += glintBoost;
-        bb += glintBoost * 0.6;
-      }
-
-      r[idx] = clamp(Math.round(rr), 0, 255);
-      g[idx] = clamp(Math.round(gg), 0, 255);
-      b[idx] = clamp(Math.round(bb), 0, 255);
+      r[idx] = clamp(Math.round(rr), 180, 224);
+      g[idx] = clamp(Math.round(gg), 200, 235);
+      b[idx] = clamp(Math.round(bb), 220, 245);
 
       const bumpVal =
-        128 + (heightField - 0.5) * 124 + (fine - 0.5) * 44;
-      bump[idx] = clamp(Math.round(bumpVal), 8, 250);
+        128 + (heightField - 0.5) * 140 + (fine - 0.5) * 32;
+      bump[idx] = clamp(Math.round(bumpVal), 12, 244);
 
-      if (hasGlint) {
-        const glintNorm = (sparkle - 0.986) / 0.014;
-        rough[idx] = clamp(Math.round(lerp(72, 46, glintNorm)), 46, 72);
-      } else {
-        const roughVal =
-          0.7 + (1 - crestT) * 0.14 + (0.5 - fine) * 0.08;
-        rough[idx] = clamp(Math.round(roughVal * 255), 173, 224);
-      }
+      // Strictly matte untouched powder roughness in [0.85, 0.95].
+      const roughVal = clamp(
+        0.85 + (1 - crestT) * 0.08 + (0.5 - fine) * 0.04,
+        0.85,
+        0.95,
+      );
+      rough[idx] = clamp(Math.round(roughVal * 255), 217, 242);
     }
   }
 
@@ -202,7 +194,7 @@ export function createOffPisteSnowTextures(options?: {
 }): SnowTextureSet {
   const size = options?.size ?? 512;
   const seed = options?.seed ?? 1786;
-  const repeat = options?.repeat ?? 36;
+  const repeat = options?.repeat ?? 32;
   const anisotropy = clampAnisotropy(options?.maxAnisotropy);
 
   const tile = generateOffPisteSnowTile(size, seed);
@@ -272,8 +264,9 @@ export function createOffPisteSnowTextures(options?: {
 
 /**
  * Procedural dameuse corduroy snow textures for piste ribbons:
- * - U in [0, 1] spans cross-section width (feathered alpha edges + edge snow berms)
- * - V tiles seamlessly down the slope with ~41 parallel corduroy grooves and 5 groomer passes
+ * - U in [0, 1] spans cross-section width (tight feathered edges + cool shaded snow berms)
+ * - V tiles seamlessly down the slope with 24 crisp parallel corduroy flutes and 5 groomer passes
+ * - Bright neutral-white compacted snow (#e6edf2-#f5f8fa) with roughness 0.55-0.70
  */
 export function createCorduroySnowTextures(options?: {
   size?: number;
@@ -313,7 +306,7 @@ export function createCorduroySnowTextures(options?: {
   const wd = wornBumpImg.data;
   const rd = roughImg.data;
 
-  const ridgeCount = 41;
+  const ridgeCount = 24;
   const passCount = 5;
 
   for (let y = 0; y < size; y++) {
@@ -322,69 +315,68 @@ export function createCorduroySnowTextures(options?: {
       const u = x / (size - 1);
       const edgeDist = Math.min(u, 1 - u);
 
-      // Smooth alpha feathering along left/right piste borders.
-      const alpha = smoothstep(0.0, 0.13, edgeDist);
-      // Gentle shaded snow berm just inside the feathered corridor edges.
+      // Tight outer alpha feathering with full interior opacity so off-piste snow does not bleed through.
+      const alpha = smoothstep(0.0, 0.055, edgeDist);
+      // Subtle cool shaded snow berm strip along both edges (edgeDist in [0.05, 0.14]).
       const berm =
-        smoothstep(0.07, 0.15, edgeDist) *
-        (1 - smoothstep(0.15, 0.24, edgeDist));
+        smoothstep(0.04, 0.085, edgeDist) *
+        (1 - smoothstep(0.085, 0.14, edgeDist));
 
-      // 41 crisp parallel dameuse corduroy ridges running down V.
+      // 24 crisp parallel dameuse corduroy flutes running strictly down V (survives overview mipmaps).
       const ridgeSin = Math.cos(TAU * ridgeCount * u);
-      const ridge = Math.pow(ridgeSin * 0.5 + 0.5, 0.88);
+      const ridge = Math.pow(ridgeSin * 0.5 + 0.5, 0.85);
 
-      // 5 alternating snowcat passes across piste width.
+      // 5 alternating snowcat passes across piste width with crisp lane seams.
       const passPos = u * passCount;
       const passIdx = Math.min(passCount - 1, Math.floor(passPos));
       const passLocal = passPos - passIdx;
       const passEdgeBlend =
-        smoothstep(0.0, 0.08, passLocal) * smoothstep(1.0, 0.92, passLocal);
+        smoothstep(0.0, 0.075, passLocal) * smoothstep(1.0, 0.925, passLocal);
       const passContrast =
-        (passIdx % 2 === 0 ? 1 : -1) * 0.018 * passEdgeBlend;
-      const passSeam = (1 - passEdgeBlend) * 0.015;
+        (passIdx % 2 === 0 ? 1 : -1) * 0.095 * passEdgeBlend;
+      const passSeam = (1 - passEdgeBlend) * 0.18;
 
       // Longitudinal comb chatter tiling seamlessly along V.
       const combGrain = tileFbm(u * 6, v, 24, 2, seed + 37);
       const fineGrain = tileNoise(u * 32, v * 32, 32, seed + 109);
-      const sparkle = hash2D(x, y, seed + 313);
 
-      // Bright compacted snow palette (#ebf4fc - #fbfdff).
+      // Clean, brighter neutral-white groomed snow palette (#e6edf2 - #f5f8fa).
       const snowT = clamp(
-        0.48 +
-          (ridge - 0.5) * 0.36 +
+        0.5 +
+          (ridge - 0.5) * 0.62 +
           passContrast -
-          passSeam -
-          berm * 0.22 +
-          (combGrain - 0.5) * 0.08 +
-          (fineGrain - 0.5) * 0.05,
+          passSeam +
+          (combGrain - 0.5) * 0.06 +
+          (fineGrain - 0.5) * 0.04,
         0,
         1,
       );
 
-      let rr = lerp(235, 251, snowT);
-      let gg = lerp(244, 253, snowT);
-      let bb = lerp(252, 255, snowT);
-      if (sparkle > 0.99) {
-        rr = Math.min(255, rr + 5);
-        gg = Math.min(255, gg + 4);
-        bb = 255;
+      let rr = lerp(230, 245, snowT);
+      let gg = lerp(237, 248, snowT);
+      let bb = lerp(242, 250, snowT);
+
+      // Recessed cool-shaded snow berm lip along both sides (~#c4d3e1).
+      if (berm > 0) {
+        rr = lerp(rr, 196, berm * 0.65);
+        gg = lerp(gg, 211, berm * 0.65);
+        bb = lerp(bb, 225, berm * 0.65);
       }
 
       const o = (y * size + x) * 4;
-      ad[o] = clamp(Math.round(rr), 215, 255);
-      ad[o + 1] = clamp(Math.round(gg), 226, 255);
-      ad[o + 2] = clamp(Math.round(bb), 238, 255);
-      ad[o + 3] = clamp(Math.round(alpha * 238), 0, 255);
+      ad[o] = clamp(Math.round(rr), 192, 248);
+      ad[o + 1] = clamp(Math.round(gg), 206, 250);
+      ad[o + 2] = clamp(Math.round(bb), 220, 252);
+      ad[o + 3] = clamp(Math.round(alpha * 255), 0, 255);
 
-      // Clean groomed corduroy bump heightfield.
+      // Strong parallel groomed corduroy bump heightfield.
       const freshBump =
         128 +
-        ridgeSin * 62 +
-        (combGrain - 0.5) * 20 +
-        (fineGrain - 0.5) * 14 +
-        berm * 28 -
-        passSeam * 180;
-      const bv = clamp(Math.round(freshBump), 10, 250);
+        ridgeSin * 76 -
+        passSeam * 110 +
+        (combGrain - 0.5) * 14 +
+        berm * 28;
+      const bv = clamp(Math.round(freshBump), 12, 248);
       bd[o] = bv;
       bd[o + 1] = bv;
       bd[o + 2] = bv;
@@ -406,7 +398,7 @@ export function createCorduroySnowTextures(options?: {
 
       const wornBump =
         128 +
-        ridgeSin * 18 +
+        ridgeSin * 24 +
         (moguls - 0.5) * 96 +
         (chatter - 0.5) * 42 -
         skiTracks * 54 +
@@ -417,16 +409,13 @@ export function createCorduroySnowTextures(options?: {
       wd[o + 2] = wv;
       wd[o + 3] = 255;
 
-      // Roughness: glossy compacted ridge crests (~0.44-0.58), rougher troughs & edge berms (~0.68-0.80).
-      let roughVal: number;
-      if (sparkle > 0.99) {
-        roughVal = 0.24;
-      } else {
-        const crestFactor = clamp(ridge, 0, 1);
-        roughVal = lerp(0.76, 0.46, crestFactor) + berm * 0.08 + (0.5 - fineGrain) * 0.05;
-        roughVal = clamp(roughVal, 0.44, 0.82);
-      }
-      const rv = clamp(Math.round(roughVal * 255), 55, 215);
+      // Roughness strictly in [0.55, 0.70] so sunlight catches groomer tracks vs matte off-piste.
+      const roughVal = clamp(
+        lerp(0.68, 0.55, ridge) + berm * 0.04 + (0.5 - fineGrain) * 0.03,
+        0.55,
+        0.70,
+      );
+      const rv = clamp(Math.round(roughVal * 255), 140, 179);
       rd[o] = rv;
       rd[o + 1] = rv;
       rd[o + 2] = rv;
